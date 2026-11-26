@@ -1,0 +1,8 @@
+# local scores (manual installation)
+data/
+
+# portable Node.js extracted by scripts/start-windows.cmd
+runtime/
+
+node_modules/
+*.log

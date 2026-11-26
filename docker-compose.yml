@@ -1,0 +1,23 @@
+services:
+  game-hub:
+    build: .
+    image: game-hub:latest
+    container_name: game-hub
+    ports:
+      - "8080:8080"                 # http://<server>:8080
+    volumes:
+      - hub-data:/data              # scores (SQLite) survive updates
+      - ./games:/app/games:ro       # add a game = drop a folder here + "docker compose restart"
+    environment:
+      # Set to "1" when running behind a reverse proxy (nginx, Caddy, Traefik)
+      # so the rate limit uses the real client address.
+      - TRUST_PROXY=0
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  hub-data:

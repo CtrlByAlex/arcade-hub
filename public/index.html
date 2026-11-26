@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Game Hub</title>
+<script src="/shared/hub.js"></script>
+<style>
+  :root { --bg:#0d1117; --panel:#161b22; --panel2:#1f2630; --line:#2d3540; --text:#e6edf3; --muted:#8b949e; --accent:#3fb950; --cyan:#39c5f0; }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; background: radial-gradient(ellipse at top, #16202c 0%, var(--bg) 60%); color: var(--text);
+         font-family: "Segoe UI", system-ui, -apple-system, Roboto, Helvetica, Arial, sans-serif; }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 28px 20px 40px; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 26px; }
+  h1 { margin: 0; font-size: 30px; letter-spacing: .3px; }
+  h1 span { color: var(--accent); }
+  .tagline { color: var(--muted); margin-top: 4px; font-size: 14px; }
+  .player { font: inherit; color: var(--text); background: var(--panel2); border: 1px solid var(--line); border-radius: 99px;
+            padding: 8px 14px; cursor: pointer; font-size: 14px; }
+  .player:hover { border-color: #46515f; }
+  .live { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #3d444d; margin-right: 6px; vertical-align: middle; }
+  .live.on { background: var(--accent); box-shadow: 0 0 8px var(--accent); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 18px; display: flex; flex-direction: column;
+          gap: 10px; transition: border-color .2s, transform .2s; }
+  .card:hover { border-color: #46515f; transform: translateY(-2px); }
+  .card.flash { animation: flash 1.8s ease-out; }
+  @keyframes flash { 0% { border-color: var(--cyan); box-shadow: 0 0 24px rgba(57,197,240,.45); } 100% { box-shadow: none; } }
+  .top { display: flex; gap: 14px; align-items: center; }
+  .icon { width: 56px; height: 56px; border-radius: 12px; background: var(--panel2); border: 1px solid var(--line); display: grid;
+          place-items: center; font-size: 30px; flex: none; overflow: hidden; }
+  .icon img { width: 100%; height: 100%; object-fit: cover; }
+  .card h2 { margin: 0; font-size: 19px; }
+  .badge { font-size: 11px; color: var(--muted); margin-top: 3px; }
+  .desc { color: #b9c6d3; font-size: 14px; line-height: 1.45; flex: 1; }
+  .leader { background: var(--panel2); border-radius: 10px; padding: 9px 12px; font-size: 13px; color: var(--muted); }
+  .leader b { color: var(--text); }
+  .leaders { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) auto; gap: 3px 8px; align-items: baseline; font-size: 12px; }
+  .leaders .bn { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .leaders .pl { color: var(--text); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .leaders .sc { color: var(--text); text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .leaders .none { color: #4b5563; font-weight: 400; }
+  .stats { font-size: 12px; color: var(--muted); }
+  .actions { display: flex; gap: 8px; }
+  .btn { font: inherit; font-size: 14px; color: var(--text); background: var(--panel2); border: 1px solid var(--line); border-radius: 8px;
+         padding: 9px 14px; cursor: pointer; text-decoration: none; text-align: center; }
+  .btn:hover { border-color: #46515f; }
+  .btn.play { flex: 1; background: #238636; border-color: #2ea043; font-weight: 600; }
+  .btn.play:hover { background: #2ea043; }
+  .empty { color: var(--muted); text-align: center; padding: 60px 0; }
+  footer { color: var(--muted); font-size: 12px; text-align: center; margin-top: 30px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1 id="hubTitle">Game<span>Hub</span></h1>
+      <div class="tagline">Pick a game. Every game has its own live leaderboard.</div>
+    </div>
+    <button class="player" id="playerBtn" title="Change your name"></button>
+  </header>
+  <main class="grid" id="grid"><div class="empty">Loading games …</div></main>
+  <footer><span class="live" id="liveDot"></span><span id="liveText">connecting …</span></footer>
+</div>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const hub = window.GameHub;
+
+function ago(ts) {
+  if (!ts) return "never played";
+  const s = Math.round((Date.now() - ts) / 1000);
+  if (s < 60) return "played just now";
+  if (s < 3600) return `played ${Math.round(s / 60)} min ago`;
+  if (s < 86400) return `played ${Math.round(s / 3600)} h ago`;
+  return `played ${Math.round(s / 86400)} d ago`;
+}
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+
+function renderPlayer() { $("playerBtn").textContent = "👤 " + (hub.player || "Set your name"); }
+$("playerBtn").onclick = () => hub.askPlayer({ button: "Save", subtitle: "This name is used in every game." }).then(renderPlayer);
+renderPlayer();
+
+let games = [];
+async function load(flashGame) {
+  let res;
+  try { res = await fetch("/api/games"); games = await res.json(); }
+  catch (e) { $("grid").replaceChildren(el("div", "empty", "The game hub server is not reachable.")); return; }
+  const grid = $("grid");
+  if (!games.length) { grid.replaceChildren(el("div", "empty", "No games installed yet.")); return; }
+  grid.replaceChildren(...games.map(g => {
+    const card = el("article", "card" + (g.id === flashGame ? " flash" : ""));
+    const top = el("div", "top");
+    const icon = el("div", "icon");
+    if (g.iconUrl) { const img = el("img"); img.src = g.iconUrl; img.alt = ""; icon.appendChild(img); } else icon.textContent = g.icon;
+    const head = el("div");
+    head.appendChild(el("h2", null, g.title));
+    head.appendChild(el("div", "badge", g.verify === "module" ? "✓ server-verified scores" : g.verify === "bounds" ? "scores checked for limits" : "casual scores"));
+    top.append(icon, head);
+    const leader = el("div", "leader");
+    // unit after the number, e.g. "45 moves"; nothing for a plain "Score"/"Points" label
+    const label = g.score.label.toLowerCase();
+    const unit = (g.score.format === "int" || g.score.format === "decimal") && !["score", "points"].includes(label) ? " " + label : "";
+    if (g.boards.length > 1 && g.leaders) {
+      // one line per board: every level / mode has its own #1
+      const list = el("div", "leaders");
+      for (const b of g.leaders) {
+        list.append(el("span", "bn", b.boardName.replace(/^Level (\d+):\s*/, "$1. ")));   // "Level 5: Chain Reaction" -> "5. Chain Reaction"
+        if (b.leader) {
+          list.append(el("span", "pl", "🥇 " + b.leader.player), el("span", "sc", hub.format(b.leader.score, g.score.format) + unit));
+        } else {
+          list.append(el("span", "pl none", "–"), el("span", "sc", ""));
+        }
+      }
+      leader.append(list);
+    } else if (g.leader) {
+      leader.append("🥇 ", el("b", null, g.leader.player), ` · ${hub.format(g.leader.score, g.score.format)}${unit}`);
+    } else leader.textContent = "No scores yet. Be the first!";
+    const stats = el("div", "stats", `${g.stats.players} player${g.stats.players === 1 ? "" : "s"} · ${g.stats.plays} round${g.stats.plays === 1 ? "" : "s"} · ${ago(g.stats.last)}`);
+    const actions = el("div", "actions");
+    const play = el("a", "btn play", "▶ Play"); play.href = g.url;
+    const board = el("button", "btn", "🏆 Leaderboard"); board.onclick = () => hub.showLeaderboard({ game: g.id });
+    actions.append(play, board);
+    card.append(top, el("div", "desc", g.description), leader, stats, actions);
+    return card;
+  }));
+}
+
+// live: refresh the cards whenever anyone submits a score
+let pending = null;
+hub.on("score", d => { clearTimeout(pending); pending = setTimeout(() => load(d.game), 300); });
+hub.on("player", renderPlayer);
+setInterval(() => {   // live indicator + keep "x min ago" fresh
+  const on = hub.live;
+  $("liveDot").classList.toggle("on", on);
+  $("liveText").textContent = on ? "Live: leaderboards update automatically" : "Live updates offline, reconnecting …";
+}, 1000);
+setInterval(() => load(), 60000);
+load();
+</script>
+</body>
+</html>

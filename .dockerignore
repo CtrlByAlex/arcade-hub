@@ -1,0 +1,10 @@
+.git
+.github
+data
+offline
+runtime
+docs
+scripts
+node_modules
+*.md
+*.log

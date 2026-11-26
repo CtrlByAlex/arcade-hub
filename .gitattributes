@@ -1,0 +1,10 @@
+* text=auto
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+*.sh  text eol=lf
+*.png binary
+
+# offline bundle binaries are stored with Git LFS
+offline/**/*.zip filter=lfs diff=lfs merge=lfs -text
+offline/**/*.tar filter=lfs diff=lfs merge=lfs -text

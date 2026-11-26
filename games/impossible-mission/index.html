@@ -1,0 +1,1478 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Impossible Mission</title>
+<!-- Game Hub: name prompt, shared live leaderboard. Missing when opened as a local file; the game then uses its local high score list. -->
+<script src="/shared/hub.js"></script>
+<style>
+  html, body { margin: 0; height: 100%; background: #05050a; overflow: hidden; }
+  body { display: flex; flex-direction: column; align-items: center; justify-content: center; }
+  canvas {
+    display: block;
+    image-rendering: crisp-edges;   /* Fallback */
+    image-rendering: pixelated;     /* Chrome, Edge, Firefox */
+  }
+</style>
+</head>
+<body>
+<canvas id="game" width="320" height="240"></canvas>
+<script>
+"use strict";
+
+/* =====================================================================
+   1. KONFIGURATION – alle zentralen Spielwerte zum Nachjustieren
+   ===================================================================== */
+const CFG = {
+  WIDTH: 320, HEIGHT: 240,          // interne Auflösung
+  STEP: 1 / 120,                    // fester Simulationsschritt (s)
+
+  // Spieler
+  SHIP_FRICTION: 0.45,              // Reibung (Anteil pro Sekunde, exponentiell)
+  SHIP_RADIUS: 5,                   // Hitbox (bewusst kleiner als das Sprite)
+  SWEEP_SPEED: 95,                  // ab dieser Geschwindigkeit schwenkt der Tornado die Flügel nach hinten
+
+  // Schüsse
+  BULLET_SPEED: 270,
+
+  // Flugzeug-spezifische Fähigkeiten
+  //   turnSpeed rad/s, thrust px/s², maxSpeed px/s (maxSpeedSwept = mit gepfeilten Flügeln),
+  //   turnSweptMult = Drehrate mit gepfeilten Flügeln, fireCooldown s, bulletLife s
+  PLANES: {
+    tornado: {      // Schwenkflügel + zwei Bordkanonen: schnell geradeaus, träger in der Kurve
+      turnSpeed: 3.6, turnSweptMult: 0.8, thrust: 150,
+      maxSpeed: 150, maxSpeedSwept: 200,
+      fireCooldown: 0.24, doubleShot: true, bulletLife: 0.95, maxBullets: 8,
+      info: ['HIGH TOP SPEED, SLOWER TURNS', 'TWIN CANNONS']
+    },
+    eurofighter: {  // Canards: sehr wendig, starker Schub, Schnellfeuer
+      turnSpeed: 5.2, turnSweptMult: 1, thrust: 215,
+      maxSpeed: 165, maxSpeedSwept: 165,
+      fireCooldown: 0.11, doubleShot: false, bulletLife: 0.8, maxBullets: 7,
+      info: ['AGILE, STRONG THRUST', 'RAPID FIRE, SINGLE CANNON']
+    }
+  },
+
+  // Leben
+  START_LIVES: 3,
+  EXTRA_LIFE_EVERY: 10000,
+  INVULN_TIME: 2.5,                 // Unverwundbarkeit nach Respawn (s)
+  RESPAWN_DELAY: 1.2,               // Mindestwartezeit bis Respawn (s)
+  RESPAWN_CLEAR_RADIUS: 48,         // so viel Platz muss in der Mitte frei sein
+
+  // Hypersprung
+  HYPER_COOLDOWN: 1.0,
+  HYPER_DURATION: 0.45,
+  HYPER_FAIL_CHANCE: 0.08,          // Risiko, beim Sprung zu explodieren
+
+  // Wellen
+  WAVE_START_ASTEROIDS: 4,
+  WAVE_ADD_ASTEROIDS: 1,            // pro Welle mehr
+  WAVE_MAX_ASTEROIDS: 11,
+  WAVE_SPEED_UP: 0.1,               // +10 % Tempo pro Welle
+  WAVE_DELAY: 2.0,
+
+  // Asteroiden: Größe 3 = groß, 2 = mittel, 1 = klein
+  ASTEROID: {
+    3: { radius: 13, spriteRadius: 14,  speedMin: 14, speedMax: 28, score: 20 },
+    2: { radius: 8,  spriteRadius: 8.5, speedMin: 24, speedMax: 44, score: 50 },
+    1: { radius: 4,  spriteRadius: 4.5, speedMin: 34, speedMax: 60, score: 100 }
+  },
+  ASTEROID_SPIN_MAX: 1.4,           // rad/s
+  ASTEROID_VARIANTS: 3,
+  ASTEROID_FRAMES: 16,              // vorgerenderte Rotationsstufen
+
+  // Feindjäger
+  ENEMY_SCORE: 300,
+  ENEMY_SPEED: 55,
+  ENEMY_RADIUS: 6,
+  ENEMY_FIRE_INTERVAL: 1.3,
+  ENEMY_BULLET_SPEED: 120,
+  ENEMY_BULLET_LIFE: 1.8,
+  ENEMY_SPAWN_MIN: 14,              // s bis zum nächsten Feind
+  ENEMY_SPAWN_MAX: 24,
+  ENEMY_AIM_ERROR: 0.5,             // rad Streuung (sinkt mit den Wellen)
+
+  // Effekte
+  ROT_DIRS: 32,                     // vorgerenderte Richtungen der Flugzeuge
+  SHAKE_MAX: 4,                     // max. Wackeln in px
+  SHAKE_SCALE: 0.6,                 // Stärke aller Wackel-Effekte (1 = voll, 0 = aus)
+  SHAKE_DECAY: 22,                  // px/s
+  MAX_PARTICLES: 700,
+
+  // Schild-Power-up
+  POWERUP_SPAWN_MIN: 12,            // s bis zum nächsten Power-up (zufällig zwischen MIN und MAX)
+  POWERUP_SPAWN_MAX: 25,
+  POWERUP_LIFETIME: 10,             // so lange bleibt es liegen (blinkt in den letzten 3 s)
+  POWERUP_RADIUS: 6,
+  SHIELD_TIME: 5,                   // s Unverwundbarkeit
+  SHIELD_RADIUS: 13,                // Radius des Schutzschilds (Optik + Kollision)
+
+  // Superlaser-Power-up (Power-ups erscheinen zufällig als Schild oder Laser)
+  LASER_CHANCE: 0.5,                // Anteil der Power-ups, die ein Laser sind
+  LASER_TIME: 10,                   // s Superlaser
+  LASER_COOLDOWN: 0.3,              // s zwischen zwei Laserschüssen
+  LASER_LENGTH: 200,                // px Reichweite des Strahls
+  LASER_SHOW: 0.12,                 // s Sichtbarkeit des Strahls
+  MASTER_VOLUME: 0.5
+};
+const W = CFG.WIDTH, H = CFG.HEIGHT, TAU = Math.PI * 2;
+
+/* =====================================================================
+   2. PALETTE (16 Farben) – Sprites verwenden die Hex-Ziffer 0–f
+   ===================================================================== */
+const PAL = [
+  '#0b0b14', // 0 Hintergrund
+  '#1a1c3a', // 1 Nachtblau
+  '#3b3f6b', // 2 Schiefer
+  '#6a6f9e', // 3 Graublau
+  '#a3a8c8', // 4 Hellgrau
+  '#f2f0e6', // 5 Weiß
+  '#5a3a2a', // 6 Dunkelbraun
+  '#8a5a3c', // 7 Braun
+  '#b9875a', // 8 Sand
+  '#e33b3b', // 9 Rot
+  '#ff8c1a', // a Orange
+  '#ffd84a', // b Gelb
+  '#3fbf5f', // c Grün
+  '#2f8fd8', // d Blau
+  '#8fd3ff', // e Cyan
+  '#6b4a8c'  // f Violett
+];
+const PAL_RGB = PAL.map(h => [1, 3, 5].map(i => parseInt(h.substr(i, 2), 16)));
+const C = ch => PAL[parseInt(ch, 16)];
+
+/* =====================================================================
+   3. SPRITES – Pixel-Matrizen. '.' = transparent, sonst Paletten-Index.
+   Flugzeuge werden als LINKE HÄLFTE inkl. Mittelspalte definiert und
+   gespiegelt (garantiert Symmetrie). Nase zeigt nach oben.
+   ===================================================================== */
+function mirrorRows(half) {
+  return half.map(r => r + r.slice(0, -1).split('').reverse().join(''));
+}
+function overlayRows(base, over, rowOffset) {
+  const out = base.slice();
+  over.forEach((r, i) => {
+    const y = i + rowOffset;
+    if (y >= out.length) return;
+    const row = out[y].split('');
+    for (let x = 0; x < r.length; x++) if (r[x] !== '.') row[x] = r[x];
+    out[y] = row.join('');
+  });
+  return out;
+}
+
+// --- Panavia Tornado, Flügel ausgefahren (25×28) ---
+const TORNADO_SPREAD_HALF = [
+  "............4", //  0 Pitotrohr
+  "............3", //  1
+  "...........23", //  2 Nase
+  "...........34", //  3
+  "...........34", //  4
+  "...........3e", //  5 Kanzel
+  "..........2de", //  6 Tandem-Cockpit
+  "..........2de", //  7
+  "..........23e", //  8
+  "..........233", //  9 Lufteinläufe
+  ".........2333", // 10 Flügelhandschuh
+  "......2222333", // 11 Schwenkflügel (Vorderkante), leicht nach hinten angewinkelt
+  "...2224443334", // 12
+  ".224444443333", // 13
+  ".234444333333", // 14 verjüngte Spitze
+  ".233333333333", // 15
+  "..22233333333", // 16
+  ".....22222343", // 17 Hinterkante / Triebwerke
+  ".........2343", // 18
+  "........22343", // 19 Höhenleitwerk links/rechts, stärker nach hinten gepfeilt
+  ".......234333", // 20
+  "......2344333", // 21
+  ".....23443333", // 22
+  "....222222112", // 23 Leitwerk-Hinterkante + zwei Düsen
+  ".............", // 24 Platz für Nachbrenner
+  ".............",
+  ".............",
+  "............."
+];
+// --- Flügel voll nach hinten geschwenkt (hohe Geschwindigkeit) ---
+const TORNADO_SWEPT_HALF = TORNADO_SPREAD_HALF.slice();
+[ // angelegt: Flügel + Höhenleitwerk bilden fast eine durchgehende Fläche
+  "........22333", // 10
+  ".......234333", // 11
+  "......2344333", // 12
+  ".....23444333", // 13
+  "....234444333", // 14
+  "...2344443333", // 15
+  "...2344433333", // 16
+  "...2333333343", // 17
+  "....233333343", // 18
+  ".....22222343"  // 19 Hinterkante schließt direkt an das Höhenleitwerk an
+].forEach((r, i) => { TORNADO_SWEPT_HALF[10 + i] = r; });
+
+// Nachbrenner – zwei Flackerphasen, ab Zeile 24
+const TORNADO_FLAME = [
+  ["..........ab.", "..........9a.", "...........9.", "............."],
+  ["..........bb.", "..........ab.", "..........9a.", "..........9.."]
+];
+
+// --- Eurofighter Typhoon: Canards, Deltaflügel, zwei Triebwerke (25×28) ---
+const EUROFIGHTER_HALF = [
+  "............3", //  0 Nasenspitze
+  "............3", //  1
+  "...........23", //  2
+  "...........34", //  3
+  "...........3e", //  4 Kanzel
+  "..........2de", //  5
+  "..........2de", //  6
+  ".........2233", //  7 Canard-Wurzel
+  ".......224333", //  8 Canards (Entenflügel)
+  ".......22.233", //  9
+  "..........233", // 10 Lufteinlauf/Rumpf
+  ".........2333", // 11 Deltaflügel-Vorderkante
+  "........23333", // 12
+  ".......234333", // 13
+  "......2344333", // 14
+  ".....23444333", // 15
+  "....234444333", // 16
+  "...2344444333", // 17
+  "..23444444333", // 18
+  ".233333333335", // 19 Seitenleitwerk (Mittellinie)
+  ".222222233335", // 20 gerade Hinterkante
+  ".........2345", // 21 Triebwerke
+  ".........2342", // 22
+  "..........112", // 23 zwei Düsen
+  ".............", // 24 Platz für Nachbrenner
+  ".............",
+  ".............",
+  "............."
+];
+
+// --- Feindlicher Deltajäger (13×11) ---
+const ENEMY_HALF = [
+  "......9", "......9", ".....9e", ".....9e", "....99f", "...999f",
+  "..9999f", ".99999f", "9999999", "...ff9f", ".....1."
+];
+
+// --- Mini-Icons für die Lebensanzeige (9×8) ---
+const MINI_TORNADO = mirrorRows(["....4", "....3", "...33", ".3333", "33333", "...33", "..333", "...1."]);
+// --- Schild-Power-up (9×9) ---
+const POWERUP_HALF = ["..ddd", ".deee", "de5ee", "deeee", "deeee", ".deee", ".ddee", "..dde", "...dd"];
+const LASER_PU_HALF = ["....9", "...9a", "..9ab", ".9ab5", "9ab55", ".9ab5", "..9ab", "...9a", "....9"];
+const MINI_EUROFIGHTER = mirrorRows(["....3", "....3", "..2.e", "...33", "..333", ".3333", "33333", "...1."]);
+
+// --- 3×5 Pixel-Schrift (Zeilen hintereinander, 1 = Pixel) ---
+const FONT = {
+  A:'010101111101101', B:'110101110101110', C:'011100100100011', D:'110101101101110',
+  E:'111100110100111', F:'111100110100100', G:'011100101101011', H:'101101111101101',
+  I:'111010010010111', J:'001001001101010', K:'101101110101101', L:'100100100100111',
+  M:'101111111101101', N:'110101101101101', O:'010101101101010', P:'110101110100100',
+  Q:'010101101110011', R:'110101110101101', S:'011100010001110', T:'111010010010010',
+  U:'101101101101111', V:'101101101101010', W:'101101111111101', X:'101101010101101',
+  Y:'101101010010010', Z:'111001010100111',
+  'Ä':'101010101111101', 'Ö':'101000111101111', 'Ü':'101000101101111',
+  '0':'111101101101111', '1':'010110010010111', '2':'110001010100111', '3':'110001010001110',
+  '4':'101101111001001', '5':'111100110001110', '6':'011100111101111', '7':'111001010010010',
+  '8':'111101111101111', '9':'111101111001110',
+  ' ':'000000000000000', '.':'000000000000010', ',':'000000000010100', ':':'000010000010000',
+  '-':'000000111000000', '+':'000010111010000', '=':'000111000111000', '!':'010010010000010',
+  '?':'110001010000010', '/':'001001010100100', '<':'001010100010001', '>':'100010001010100',
+  '(':'010100100100010', ')':'010001001001010'
+};
+
+/* ---------- Sprite-Rendering ---------- */
+// Zeichnet eine Matrix pixelgenau (Nearest Neighbor) rotiert in ein S×S-Canvas.
+function renderMatrix(rows, S, angle) {
+  const h = rows.length, w = rows[0].length, cx = w / 2, cy = h / 2;
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = S;
+  const c = cv.getContext('2d');
+  const img = c.createImageData(S, S), d = img.data;
+  const cs = Math.cos(angle), sn = Math.sin(angle), EPS = 1e-4;
+  for (let y = 0; y < S; y++) {
+    for (let x = 0; x < S; x++) {
+      const dx = x + 0.5 - S / 2, dy = y + 0.5 - S / 2;
+      const sx = Math.floor(dx * cs + dy * sn + cx + EPS);
+      const sy = Math.floor(-dx * sn + dy * cs + cy + EPS);
+      if (sx < 0 || sy < 0 || sx >= w || sy >= h) continue;
+      const ch = rows[sy][sx];
+      if (ch === '.') continue;
+      const rgb = PAL_RGB[parseInt(ch, 16)], i = (y * S + x) * 4;
+      d[i] = rgb[0]; d[i + 1] = rgb[1]; d[i + 2] = rgb[2]; d[i + 3] = 255;
+    }
+  }
+  c.putImageData(img, 0, 0);
+  return cv;
+}
+function matrixToCanvas(rows) {
+  const cv = document.createElement('canvas');
+  cv.width = rows[0].length; cv.height = rows.length;
+  const c = cv.getContext('2d');
+  rows.forEach((r, y) => { for (let x = 0; x < r.length; x++) if (r[x] !== '.') { c.fillStyle = C(r[x]); c.fillRect(x, y, 1, 1); } });
+  return cv;
+}
+function rotations(rows, S) {
+  const out = [];
+  for (let i = 0; i < CFG.ROT_DIRS; i++) out.push(renderMatrix(rows, S, i * TAU / CFG.ROT_DIRS));
+  return out;
+}
+
+// Vorgerenderte Flugzeug-Sprites: SHIP_SPRITES[typ][flügel][flamme][richtung]
+const SHIP_SPRITES = {};
+function buildShipSprites() {
+  const flames = (base, list, off) => [base].concat(list.map(f => overlayRows(base, mirrorRows(f), off)));
+  const tSpread = mirrorRows(TORNADO_SPREAD_HALF), tSwept = mirrorRows(TORNADO_SWEPT_HALF);
+  SHIP_SPRITES.tornado = [tSpread, tSwept].map(b => flames(b, TORNADO_FLAME, 24).map(m => rotations(m, 32)));
+  // Eurofighter hat keine Schwenkflügel: beide Flügelstufen nutzen dasselbe Set
+  const efSet = flames(mirrorRows(EUROFIGHTER_HALF), TORNADO_FLAME, 24).map(m => rotations(m, 32));
+  SHIP_SPRITES.eurofighter = [efSet, efSet];
+  SHIP_SPRITES.enemy = rotations(mirrorRows(ENEMY_HALF), 20);
+  SHIP_SPRITES.miniTornado = matrixToCanvas(MINI_TORNADO);
+  SHIP_SPRITES.miniEurofighter = matrixToCanvas(MINI_EUROFIGHTER);
+  SHIP_SPRITES.powerup = matrixToCanvas(mirrorRows(POWERUP_HALF));
+  SHIP_SPRITES.laserPowerup = matrixToCanvas(mirrorRows(LASER_PU_HALF));
+}
+
+// Asteroiden: unregelmäßige Form aus Polar-Rauschen, feste Lichtquelle oben links,
+// Dithering, Krater. Jede Rotationsstufe wird neu "gemalt", damit das Licht stimmt.
+const ROCK_PALETTES = [
+  { o: '6', d: '6', m: '7', l: '8' },  // braun
+  { o: '2', d: '2', m: '3', l: '4' },  // grau
+  { o: '6', d: '7', m: '8', l: '4' }   // sandig
+];
+let ASTEROID_SPRITES = {};
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+function makeAsteroidFrames(size, variant) {
+  const R = CFG.ASTEROID[size].spriteRadius;
+  const S = Math.ceil(R * 2) + 4;
+  const rng = mulberry32(size * 1013 + variant * 7919 + 42);
+  const pal = ROCK_PALETTES[variant % ROCK_PALETTES.length];
+  const amp = size === 1 ? 0.6 : 1;
+  const harm = [[2, 0.13], [3, 0.10], [5, 0.06], [7, 0.04]].map(([k, a]) => ({ k, a: a * amp * (0.5 + rng()), p: rng() * TAU }));
+  const nCr = size === 3 ? 4 : size === 2 ? 2 : 0;
+  const craters = [];
+  for (let i = 0; i < nCr; i++) craters.push({ ang: rng() * TAU, dist: rng() * 0.55 * R, r: size === 3 ? 1.5 + rng() * 1.5 : 1 + rng() * 0.6 });
+  const LX = -0.62, LY = -0.78; // Lichtrichtung
+  const frames = [];
+  for (let f = 0; f < CFG.ASTEROID_FRAMES; f++) {
+    const rot = f * TAU / CFG.ASTEROID_FRAMES;
+    const inside = new Uint8Array(S * S);
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+      const dx = x + 0.5 - S / 2, dy = y + 0.5 - S / 2;
+      const th = Math.atan2(dy, dx) - rot;
+      let r = 1;
+      for (const h of harm) r += h.a * Math.sin(h.k * th + h.p);
+      r = Math.min(R * r, S / 2 - 1);
+      if (Math.hypot(dx, dy) <= r) inside[y * S + x] = 1;
+    }
+    const rows = [];
+    for (let y = 0; y < S; y++) {
+      let row = '';
+      for (let x = 0; x < S; x++) {
+        if (!inside[y * S + x]) { row += '.'; continue; }
+        const edge = x === 0 || y === 0 || x === S - 1 || y === S - 1 ||
+          !inside[y * S + x - 1] || !inside[y * S + x + 1] || !inside[(y - 1) * S + x] || !inside[(y + 1) * S + x];
+        if (edge) { row += pal.o; continue; }
+        const dx = x + 0.5 - S / 2, dy = y + 0.5 - S / 2;
+        const l = (dx * LX + dy * LY) / R;
+        const chk = (x + y) & 1;
+        let c;
+        if (l > 0.5) c = pal.l;
+        else if (l > 0.3) c = chk ? pal.l : pal.m;
+        else if (l > -0.25) c = pal.m;
+        else if (l > -0.45) c = chk ? pal.d : pal.m;
+        else c = pal.d;
+        for (const cr of craters) {
+          const ccx = Math.cos(cr.ang + rot) * cr.dist, ccy = Math.sin(cr.ang + rot) * cr.dist;
+          const ex = dx - ccx, ey = dy - ccy, ed = Math.hypot(ex, ey);
+          if (ed <= cr.r) c = (ed > cr.r - 1 && ex * LX + ey * LY < 0) ? pal.l : pal.d;
+        }
+        row += c;
+      }
+      rows.push(row);
+    }
+    frames.push(matrixToCanvas(rows));
+  }
+  return frames;
+}
+function buildAsteroidSprites() {
+  for (const size of [1, 2, 3]) {
+    ASTEROID_SPRITES[size] = [];
+    for (let v = 0; v < CFG.ASTEROID_VARIANTS; v++) ASTEROID_SPRITES[size].push(makeAsteroidFrames(size, v));
+  }
+}
+
+/* =====================================================================
+   4. HILFSFUNKTIONEN
+   ===================================================================== */
+const rand = (a, b) => a + Math.random() * (b - a);
+const randInt = (a, b) => Math.floor(rand(a, b + 1));
+const wrap = (v, size) => ((v % size) + size) % size;
+const normAngle = a => wrap(a, TAU);
+function wrapDelta(d, size) { if (d > size / 2) d -= size; else if (d < -size / 2) d += size; return d; }
+function dist2(a, b) { const dx = wrapDelta(a.x - b.x, W), dy = wrapDelta(a.y - b.y, H); return dx * dx + dy * dy; }
+function hits(a, ra, b, rb) { const r = ra + rb; return dist2(a, b) < r * r; }
+function dirIndex(angle) { return Math.round(normAngle(angle) / (TAU / CFG.ROT_DIRS)) % CFG.ROT_DIRS; }
+
+/* =====================================================================
+   5. EINGABE
+   ===================================================================== */
+const keys = Object.create(null);
+let pressed = [];
+const BLOCK = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'ShiftLeft', 'ShiftRight']);
+addEventListener('keydown', e => {
+  if (hub && hub.isModalOpen()) return;
+  if (BLOCK.has(e.code)) e.preventDefault();
+  if (state === STATE.ENTRY) handleNameKey(e);
+  if (!e.repeat) pressed.push(e.code);
+  keys[e.code] = true;
+  Sound.init(); // Audio darf erst nach Nutzeraktion starten
+});
+addEventListener('keyup', e => { keys[e.code] = false; });
+addEventListener('blur', () => {
+  for (const k in keys) keys[k] = false;
+  if (state === STATE.PLAY) setPaused(true);
+});
+const Input = {
+  left:   () => keys.ArrowLeft || keys.KeyA,
+  right:  () => keys.ArrowRight || keys.KeyD,
+  thrust: () => keys.ArrowUp || keys.KeyW,
+  fire:   () => keys.Space
+};
+const wasPressed = (...codes) => pressed.some(c => codes.includes(c));
+
+/* =====================================================================
+   6. AUDIO – alles per Web Audio API synthetisiert
+   ===================================================================== */
+const Sound = {
+  ctx: null, master: null, muted: false, noiseBuf: null, thrustGain: null, sirenGain: null,
+  init() {
+    if (this.ctx) { if (this.ctx.state === 'suspended') this.ctx.resume(); return; }
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    try {
+      const ctx = this.ctx = new AC();
+      this.master = ctx.createGain();
+      this.master.gain.value = this.muted ? 0 : CFG.MASTER_VOLUME;
+      this.master.connect(ctx.destination);
+      // weißes Rauschen als Basis für Explosionen/Triebwerk
+      this.noiseBuf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
+      const d = this.noiseBuf.getChannelData(0);
+      for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+      // Triebwerk (Dauerschleife, Lautstärke wird geregelt)
+      const tn = ctx.createBufferSource(); tn.buffer = this.noiseBuf; tn.loop = true;
+      const tf = ctx.createBiquadFilter(); tf.type = 'lowpass'; tf.frequency.value = 500;
+      this.thrustGain = ctx.createGain(); this.thrustGain.gain.value = 0;
+      tn.connect(tf); tf.connect(this.thrustGain); this.thrustGain.connect(this.master); tn.start();
+      // Warnton des Feindjägers
+      const so = ctx.createOscillator(); so.type = 'square'; so.frequency.value = 520;
+      const lfo = ctx.createOscillator(); lfo.frequency.value = 7;
+      const lg = ctx.createGain(); lg.gain.value = 140;
+      lfo.connect(lg); lg.connect(so.frequency);
+      this.sirenGain = ctx.createGain(); this.sirenGain.gain.value = 0;
+      so.connect(this.sirenGain); this.sirenGain.connect(this.master); so.start(); lfo.start();
+    } catch (e) { this.ctx = null; }
+  },
+  tone(f0, f1, dur, type, vol, delay = 0) {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime + delay;
+    const o = this.ctx.createOscillator(), g = this.ctx.createGain();
+    o.type = type; o.frequency.setValueAtTime(f0, t);
+    o.frequency.exponentialRampToValueAtTime(Math.max(1, f1), t + dur);
+    g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    o.connect(g); g.connect(this.master); o.start(t); o.stop(t + dur + 0.02);
+  },
+  noise(dur, vol, fq0, fq1) {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    const s = this.ctx.createBufferSource(); s.buffer = this.noiseBuf;
+    const f = this.ctx.createBiquadFilter(); f.type = 'lowpass';
+    f.frequency.setValueAtTime(fq0, t); f.frequency.exponentialRampToValueAtTime(fq1, t + dur);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    s.connect(f); f.connect(g); g.connect(this.master); s.start(t); s.stop(t + dur + 0.02);
+  },
+  shoot()      { this.tone(1100, 280, 0.08, 'square', 0.07); },
+  enemyShoot() { this.tone(520, 180, 0.12, 'sawtooth', 0.06); },
+  explode(sz)  { this.noise(0.15 + 0.12 * sz, 0.22 + 0.08 * sz, 2600 / sz + 400, 120); },
+  death()      { this.noise(1.1, 0.5, 2000, 60); this.tone(320, 40, 0.9, 'triangle', 0.2); },
+  extraLife()  { [660, 880, 1320, 1760].forEach((f, i) => this.tone(f, f, 0.09, 'square', 0.07, i * 0.08)); },
+  hyper()      { this.tone(180, 1900, 0.3, 'sine', 0.16); },
+  wave()       { this.tone(440, 880, 0.18, 'triangle', 0.12); this.tone(660, 1320, 0.18, 'triangle', 0.1, 0.12); },
+  select()     { this.tone(700, 700, 0.05, 'square', 0.06); },
+  powerup()    { [523, 659, 784, 1047, 1319].forEach((f, i) => this.tone(f, f * 1.01, 0.1, 'sine', 0.12, i * 0.05)); },
+  shieldHit()  { this.tone(1500, 600, 0.15, 'triangle', 0.14); this.noise(0.08, 0.08, 6000, 2000); },
+  shieldEnd()  { this.tone(900, 220, 0.3, 'sine', 0.1); },
+  laserPickup(){ [392, 523, 659, 784, 1047].forEach((f, i) => this.tone(f, f, 0.08, 'sawtooth', 0.07, i * 0.05)); },
+  laser()      { this.tone(2200, 160, 0.2, 'sawtooth', 0.09); this.tone(1100, 90, 0.2, 'square', 0.05); },
+  laserEnd()   { this.tone(600, 120, 0.3, 'sawtooth', 0.07); },
+  setThrust(on) { if (this.ctx) this.thrustGain.gain.setTargetAtTime(on ? 0.22 : 0, this.ctx.currentTime, 0.03); },
+  setSiren(on)  { if (this.ctx) this.sirenGain.gain.setTargetAtTime(on ? 0.035 : 0, this.ctx.currentTime, 0.05); },
+  toggleMute() {
+    this.muted = !this.muted;
+    if (this.ctx) this.master.gain.setValueAtTime(this.muted ? 0 : CFG.MASTER_VOLUME, this.ctx.currentTime);
+  }
+};
+
+/* =====================================================================
+   7. SPIELZUSTAND & HIGHSCORE
+   ===================================================================== */
+const STATE = { TITLE: 0, PLAY: 1, GAMEOVER: 2, ENTRY: 3, SCORES: 4 };
+let state = STATE.TITLE, paused = false, shipType = 'tornado', titleT = 0;
+const HS_KEY = 'tornadoSteinschlag.highscore';
+function loadHigh() { try { return parseInt(localStorage.getItem(HS_KEY), 10) || 0; } catch (e) { return 0; } }
+function saveHigh(v) { try { localStorage.setItem(HS_KEY, String(v)); } catch (e) { /* file:// ohne Storage */ } }
+
+/* ---------- Bestenliste (Top 10, localStorage mit Fallback im Speicher) ---------- */
+const SB_KEY = 'impossibleMission.scoreboard', NAME_KEY = 'impossibleMission.lastName';
+const SB_SIZE = 10, NAME_MAX = 8;
+const NAME_CHARS = /^[a-zA-Z0-9äöüÄÖÜ.\-]$/;
+// one local list per jet; the old combined list (SB_KEY) is split by jet on first use
+const boardKey = plane => SB_KEY + '.' + plane;
+function loadBoard(plane = shipType) {
+  try {
+    let raw = localStorage.getItem(boardKey(plane));
+    if (raw === null) raw = JSON.stringify((JSON.parse(localStorage.getItem(SB_KEY) || '[]') || []).filter(e => e && (e.plane === 'eurofighter' ? 'eurofighter' : 'tornado') === plane));
+    const a = JSON.parse(raw || '[]');
+    if (Array.isArray(a)) return a.filter(e => e && typeof e.score === 'number').slice(0, SB_SIZE).map(e => ({
+      name: String(e.name || '???').toUpperCase().slice(0, NAME_MAX), score: e.score | 0, wave: e.wave | 0,
+      plane: e.plane === 'eurofighter' ? 'eurofighter' : 'tornado'
+    }));
+  } catch (e) { /* kein Storage */ }
+  return [];
+}
+function saveBoard() { try { localStorage.setItem(boardKey(shipType), JSON.stringify(scoreboard)); } catch (e) { /* nur im Speicher */ } }
+function loadLastName() { try { return (localStorage.getItem(NAME_KEY) || '').slice(0, NAME_MAX); } catch (e) { return ''; } }
+function saveLastName(n) { try { localStorage.setItem(NAME_KEY, n); } catch (e) { /* egal */ } }
+let scoreboard = loadBoard();
+const qualifies = score => score > 0 && (scoreboard.length < SB_SIZE || score > scoreboard[scoreboard.length - 1].score);
+const rankFor = score => scoreboard.filter(e => e.score >= score).length + 1;
+function insertScore(entry) {
+  scoreboard.push(entry);
+  scoreboard.sort((a, b) => b.score - a.score);
+  scoreboard = scoreboard.slice(0, SB_SIZE);
+  saveBoard();
+  return scoreboard.indexOf(entry);
+}
+let highscore = scoreboard.length ? scoreboard[0].score : 0;   // high score of the selected jet
+const PLANE_NAME = { tornado: 'TORNADO', eurofighter: 'EUROFIGHTER' };
+// switch the selected jet: high score and list follow the jet
+function selectPlane(plane) {
+  shipType = plane;
+  if (hub) { scoreboard = []; highscore = 0; hubMe = null; hubPlayers = 0; G.rank = -1; refreshHubBoard(); }
+  else { scoreboard = loadBoard(plane); highscore = scoreboard.length ? scoreboard[0].score : 0; G.rank = -1; }
+}
+
+/* ---------- Game Hub (optional): shared live leaderboard ----------
+   When the game runs inside the Game Hub, the high score list, the HUD/title high score
+   and the game-over rank come from the hub database and update live. Without the hub
+   the local list above is used unchanged. */
+const hub = window.GameHub || null;
+const HUB_NAME_MAX = 16;                       // display length in the pixel font
+const hubDisplayName = n => { n = String(n).toUpperCase(); return [...n].length > HUB_NAME_MAX ? [...n].slice(0, HUB_NAME_MAX - 1).join('') + '.' : n; };
+let hubPlayers = 0, hubMe = null;              // number of players, own standing {rank, score}
+async function refreshHubBoard() {
+  if (!hub) return;
+  try {
+    const plane = shipType;
+    const d = await hub.fetchLeaderboard({ board: plane, limit: SB_SIZE });
+    if (plane !== shipType) return;              // jet was switched while loading
+    scoreboard = d.top.map(r => ({
+      name: hubDisplayName(r.player), player: r.player, score: r.score | 0,
+      wave: (r.details && r.details.wave) | 0,
+      plane: r.details && r.details.plane === 'eurofighter' ? 'eurofighter' : 'tornado'
+    }));
+    hubPlayers = d.players;
+    hubMe = d.me ? { rank: d.me.rank, score: d.me.score | 0 } : null;
+    highscore = scoreboard.length ? scoreboard[0].score : 0;
+    // highlight the own entry in the list (best entry of the current player)
+    G.rank = hub.player ? scoreboard.findIndex(e => e.player === hub.player) : -1;
+  } catch (e) { /* hub not reachable: keep what we have */ }
+}
+if (hub) {
+  scoreboard = []; highscore = 0;
+  hub.ready.then(() => { refreshHubBoard(); setTimeout(resize, 0); });
+  hub.started.then(() => { refreshHubBoard(); resize(); });
+  hub.on('score', d => { if (d.game === hub.gameId && d.board === shipType) refreshHubBoard(); });   // live updates from all PCs
+  hub.on('player', () => refreshHubBoard());
+}
+
+const G = {
+  score: 0, lives: 0, wave: 0, nextExtra: 0,
+  ship: null, bullets: [], enemyBullets: [], asteroids: [], particles: [], flashes: [], beams: [],
+  enemy: null, enemyTimer: 0, nextWaveIn: -1,
+  msg: '', msgT: 0, shake: 0, goTimer: 0, overT: 0, newRecord: false,
+  hyperRequest: false, camVX: 30, camVY: 8
+};
+
+/* =====================================================================
+   8. ENTITIES
+   ===================================================================== */
+function newShip() {
+  return {
+    x: W / 2, y: H / 2, vx: 0, vy: 0, angle: 0, alive: true, invuln: CFG.INVULN_TIME,
+    fireCd: 0, hyperCd: 0, hyperT: 0, shield: 0, shieldFlash: 0, laser: 0, thrusting: false, swept: false, animT: 0, gunSide: 1, respawnT: 0
+  };
+}
+function shipGeom(s) {
+  return shipType === 'tornado' ? { nose: 12, tail: 12, gunLat: 2, exLat: 2 } : { nose: 12, tail: 12, gunLat: 0, exLat: 2 };
+}
+
+function makeAsteroid(size, x, y, speedMult, dirAngle) {
+  const cfg = CFG.ASTEROID[size];
+  const a = dirAngle === undefined ? rand(0, TAU) : dirAngle;
+  const sp = rand(cfg.speedMin, cfg.speedMax) * speedMult;
+  return {
+    x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, size, r: cfg.radius,
+    variant: randInt(0, CFG.ASTEROID_VARIANTS - 1), rot: rand(0, TAU),
+    spin: rand(-CFG.ASTEROID_SPIN_MAX, CFG.ASTEROID_SPIN_MAX), dead: false
+  };
+}
+const waveSpeed = () => 1 + Math.max(0, G.wave - 1) * CFG.WAVE_SPEED_UP;
+
+function spawnWave() {
+  G.wave++;
+  const n = Math.min(CFG.WAVE_MAX_ASTEROIDS, CFG.WAVE_START_ASTEROIDS + (G.wave - 1) * CFG.WAVE_ADD_ASTEROIDS);
+  const ref = G.ship && G.ship.alive ? G.ship : { x: W / 2, y: H / 2 };
+  for (let i = 0; i < n; i++) {
+    let x, y, tries = 0;
+    do {
+      if (Math.random() < 0.5) { x = rand(0, W); y = Math.random() < 0.5 ? 0 : H - 1; }
+      else { x = Math.random() < 0.5 ? 0 : W - 1; y = rand(0, H); }
+    } while (dist2({ x, y }, ref) < 90 * 90 && ++tries < 20);
+    G.asteroids.push(makeAsteroid(3, x, y, waveSpeed()));
+  }
+  showMsg('WAVE ' + G.wave, 2);
+  Sound.wave();
+}
+
+function destroyAsteroid(a, byPlayer) {
+  if (a.dead) return;
+  a.dead = true;
+  const pal = ROCK_PALETTES[a.variant % ROCK_PALETTES.length];
+  explosion(a.x, a.y, 6 + a.size * 7, [pal.l, pal.m, pal.d, pal.o], 25 + a.size * 12, 0.4 + a.size * 0.15);
+  explosion(a.x, a.y, 3 + a.size * 3, ['5', 'b', 'a', '9'], 40, 0.3);
+  addShake(a.size * 0.8);
+  Sound.explode(a.size);
+  if (byPlayer) addScore(CFG.ASTEROID[a.size].score);
+  if (a.size > 1) {
+    for (let i = 0; i < 2; i++) {
+      const c = makeAsteroid(a.size - 1, a.x, a.y, waveSpeed());
+      c.vx += a.vx * 0.4; c.vy += a.vy * 0.4;
+      G.asteroids.push(c);
+    }
+  }
+}
+
+function fireBullet(s) {
+  const g = shipGeom(s);
+  const fx = Math.sin(s.angle), fy = -Math.cos(s.angle);   // vorwärts
+  const rx = Math.cos(s.angle), ry = Math.sin(s.angle);    // rechts
+  const P = CFG.PLANES[shipType];
+  // Tornado: beide Bordkanonen gleichzeitig, Eurofighter: eine Kanone
+  const lats = P.doubleShot ? [-g.gunLat, g.gunLat] : [0];
+  for (const lat of lats) {
+    const x = s.x + fx * g.nose + rx * lat, y = s.y + fy * g.nose + ry * lat;
+    G.bullets.push({ x, y, vx: s.vx + fx * CFG.BULLET_SPEED, vy: s.vy + fy * CFG.BULLET_SPEED, life: P.bulletLife });
+    G.flashes.push({ x, y, t: 0.05 });
+    for (let i = 0; i < 3; i++) addParticle(x, y, s.vx + fx * rand(30, 70) + rand(-20, 20), s.vy + fy * rand(30, 70) + rand(-20, 20), rand(0.06, 0.14), ['5', 'b', 'a']);
+  }
+  s.fireCd = P.fireCooldown;
+  Sound.shoot();
+}
+
+function spawnExhaust(s) {
+  const g = shipGeom(s);
+  const fx = Math.sin(s.angle), fy = -Math.cos(s.angle), rx = Math.cos(s.angle), ry = Math.sin(s.angle);
+  const side = g.exLat ? (Math.random() < 0.5 ? -1 : 1) * g.exLat : 0;
+  const x = s.x - fx * g.tail + rx * side, y = s.y - fy * g.tail + ry * side;
+  const sp = rand(40, 80);
+  addParticle(x, y, s.vx - fx * sp + rand(-12, 12), s.vy - fy * sp + rand(-12, 12), rand(0.15, 0.32), ['b', 'a', '9', '2']);
+}
+
+function killShip() {
+  const s = G.ship;
+  if (!s.alive) return;
+  s.alive = false; s.thrusting = false; s.hyperT = 0;
+  G.lives--;
+  explosion(s.x, s.y, 50, ['5', '4', '3', '2'], 70, 1.0);
+  explosion(s.x, s.y, 40, ['5', 'b', 'a', '9', '6'], 50, 0.8);
+  addShake(CFG.SHAKE_MAX);
+  Sound.death(); Sound.setThrust(false);
+  s.respawnT = CFG.RESPAWN_DELAY;
+  if (G.lives <= 0) G.goTimer = 2.5;
+}
+
+function centerIsClear() {
+  const c = { x: W / 2, y: H / 2 };
+  for (const a of G.asteroids) if (!a.dead && hits(a, a.r, c, CFG.RESPAWN_CLEAR_RADIUS)) return false;
+  for (const b of G.enemyBullets) if (hits(b, 0, c, 30)) return false;
+  if (G.enemy && hits(G.enemy, 0, c, 40)) return false;
+  return true;
+}
+
+function enterHyperspace() {
+  const s = G.ship;
+  explosion(s.x, s.y, 14, ['e', 'd', '5'], 40, 0.35);
+  s.hyperT = CFG.HYPER_DURATION; s.hyperCd = CFG.HYPER_COOLDOWN;
+  s.thrusting = false;
+  Sound.hyper();
+}
+function exitHyperspace() {
+  const s = G.ship;
+  s.x = rand(16, W - 16); s.y = rand(16, H - 16);
+  s.vx *= 0.3; s.vy *= 0.3;
+  explosion(s.x, s.y, 14, ['e', 'd', '5'], 40, 0.35);
+  if (Math.random() < CFG.HYPER_FAIL_CHANCE) {
+    if (s.shield > 0) shieldHit(s); // Schild fängt den misslungenen Sprung ab
+    else { showMsg('JUMP FAILED!', 1.5); killShip(); }
+  }
+}
+
+function spawnEnemy() {
+  const fromLeft = Math.random() < 0.5;
+  G.enemy = {
+    x: fromLeft ? -10 : W + 10, y: rand(30, H - 30),
+    vx: (fromLeft ? 1 : -1) * CFG.ENEMY_SPEED * (1 + 0.04 * G.wave), vy: 0,
+    turnT: rand(0.8, 1.8), fireT: 1.0, travel: 0
+  };
+}
+function destroyEnemy(byPlayer) {
+  const e = G.enemy;
+  if (!e) return;
+  explosion(e.x, e.y, 40, ['5', 'b', 'a', '9', 'f'], 60, 0.8);
+  addShake(3);
+  Sound.explode(2);
+  if (byPlayer) addScore(CFG.ENEMY_SCORE);
+  G.enemy = null;
+}
+
+/* ---------- Partikel & Effekte ---------- */
+function addParticle(x, y, vx, vy, life, colors, size = 1) {
+  if (G.particles.length >= CFG.MAX_PARTICLES) return;
+  G.particles.push({ x, y, vx, vy, life, max: life, colors, size });
+}
+function explosion(x, y, n, colors, speed, life) {
+  for (let i = 0; i < n; i++) {
+    const a = rand(0, TAU), sp = rand(0.2, 1) * speed;
+    addParticle(x, y, Math.cos(a) * sp, Math.sin(a) * sp, rand(0.4, 1) * life, colors, Math.random() < 0.2 ? 2 : 1);
+  }
+}
+function addShake(v) { G.shake = Math.min(CFG.SHAKE_MAX, G.shake + v * CFG.SHAKE_SCALE); }
+function showMsg(t, dur) { G.msg = t; G.msgT = dur; }
+function addScore(n) {
+  G.score += n;
+  while (G.score >= G.nextExtra) {
+    G.lives++; G.nextExtra += CFG.EXTRA_LIFE_EVERY;
+    Sound.extraLife(); showMsg('EXTRA LIFE!', 1.5);
+  }
+}
+
+/* ---------- Sterne (3 Parallax-Ebenen) ---------- */
+const STARS = [];
+[[45, 0.04, ['2']], [28, 0.10, ['3', '2']], [12, 0.22, ['4', '5']]].forEach(([n, f, cols], layer) => {
+  for (let i = 0; i < n; i++) STARS.push({ x: rand(0, W), y: rand(0, H), f, layer, c: cols[randInt(0, cols.length - 1)], tw: rand(0, TAU) });
+});
+
+/* =====================================================================
+   9. UPDATE (fester Zeitschritt)
+   ===================================================================== */
+function startGame() {
+  Object.assign(G, {
+    score: 0, lives: CFG.START_LIVES, wave: 0, nextExtra: CFG.EXTRA_LIFE_EVERY,
+    ship: newShip(), bullets: [], enemyBullets: [], asteroids: [], particles: [], flashes: [], beams: [],
+    enemy: null, enemyTimer: rand(CFG.ENEMY_SPAWN_MIN, CFG.ENEMY_SPAWN_MAX), nextWaveIn: -1,
+    msg: '', msgT: 0, shake: 0, goTimer: 0, newRecord: false, hyperRequest: false,
+    powerup: null, puTimer: rand(CFG.POWERUP_SPAWN_MIN, CFG.POWERUP_SPAWN_MAX)
+  });
+  spawnWave();
+  state = STATE.PLAY; paused = false;
+}
+function makeDemo() {
+  G.asteroids = []; G.particles = []; G.bullets = []; G.enemyBullets = []; G.enemy = null; G.ship = null;
+  for (let i = 0; i < 7; i++) G.asteroids.push(makeAsteroid(randInt(1, 3), rand(0, W), rand(0, H), 0.7));
+}
+function endGame() {
+  state = STATE.GAMEOVER; G.overT = 0;
+  G.enemy = null; G.enemyBullets = [];
+  Sound.setThrust(false); Sound.setSiren(false);
+  G.newRecord = G.score > highscore;
+  G.rank = -1;
+  if (hub) {
+    // name was entered before the start; the score goes straight into the hub database
+    G.qualifies = false;
+    G.submit = null;
+    if (G.score > 0) {
+      G.submit = { pending: true };
+      hub.submitScore({ board: shipType, score: G.score, details: { wave: G.wave, plane: shipType } })
+        .then(r => { G.submit = r; return refreshHubBoard(); });
+    }
+    return;
+  }
+  if (G.newRecord) highscore = G.score;
+  G.qualifies = qualifies(G.score);
+  G.name = loadLastName();
+}
+function showScores(fromTitle) { state = STATE.SCORES; G.overT = 0; G.fromTitle = fromTitle; if (!fromTitle) Sound.select(); }
+function toTitle() { const keepDemo = G.fromTitle && state === STATE.SCORES; state = STATE.TITLE; titleT = 0; if (!keepDemo) makeDemo(); }
+// Namenseingabe: direkt über keydown, damit Buchstaben als Text ankommen
+function handleNameKey(e) {
+  if (e.repeat || G.overT < 0.6) return;
+  if (e.key === 'Backspace') { e.preventDefault(); G.name = G.name.slice(0, -1); }
+  else if (e.key === 'Enter') confirmName();
+  else if (NAME_CHARS.test(e.key) && G.name.length < NAME_MAX) { G.name += e.key.toUpperCase(); Sound.select(); }
+}
+function confirmName() {
+  const name = G.name.trim() || '???';
+  saveLastName(name);
+  G.rank = insertScore({ name, score: G.score, wave: G.wave, plane: shipType });
+  Sound.extraLife();
+  showScores(false);
+}
+function setPaused(p) {
+  paused = p;
+  if (p) { Sound.setThrust(false); Sound.setSiren(false); }
+}
+
+function update(dt) {
+  // Kamera-Bewegung für Parallax-Sterne
+  const s = G.ship;
+  const tvx = state === STATE.PLAY && s && s.alive ? s.vx : 30;
+  const tvy = state === STATE.PLAY && s && s.alive ? s.vy : 8;
+  G.camVX += (tvx - G.camVX) * Math.min(1, dt * 3);
+  G.camVY += (tvy - G.camVY) * Math.min(1, dt * 3);
+  for (const st of STARS) { st.x = wrap(st.x - G.camVX * st.f * dt, W); st.y = wrap(st.y - G.camVY * st.f * dt, H); st.tw += dt * 3; }
+
+  updateAsteroids(dt);
+  updateParticles(dt);
+  G.shake = Math.max(0, G.shake - CFG.SHAKE_DECAY * dt);
+  if (G.msgT > 0) G.msgT -= dt;
+
+  if (state === STATE.TITLE) {
+    titleT += dt;
+    if (titleT > 15) showScores(true);          // Attract-Modus: Bestenliste einblenden
+  } else if (state === STATE.PLAY) updatePlay(dt);
+  else {
+    G.overT += dt;
+    if (state === STATE.GAMEOVER && G.qualifies && G.overT > 2.5) { state = STATE.ENTRY; G.overT = 0; }
+    else if (state === STATE.SCORES && G.fromTitle && G.overT > 10) toTitle();
+  }
+}
+
+function updateAsteroids(dt) {
+  for (const a of G.asteroids) {
+    a.x = wrap(a.x + a.vx * dt, W); a.y = wrap(a.y + a.vy * dt, H);
+    a.rot = normAngle(a.rot + a.spin * dt);
+  }
+}
+function updateParticles(dt) {
+  for (const p of G.particles) {
+    p.x += p.vx * dt; p.y += p.vy * dt; p.life -= dt;
+    const d = Math.exp(-1.5 * dt); p.vx *= d; p.vy *= d;
+  }
+  G.particles = G.particles.filter(p => p.life > 0);
+  for (const f of G.flashes) f.t -= dt;
+  G.flashes = G.flashes.filter(f => f.t > 0);
+  for (const b of G.beams) b.t -= dt;
+  G.beams = G.beams.filter(b => b.t > 0);
+}
+
+function updateShip(dt) {
+  const s = G.ship;
+  if (!s.alive) {
+    if (G.lives > 0) {
+      s.respawnT -= dt;
+      if (s.respawnT <= 0 && centerIsClear()) { G.ship = newShip(); }
+    }
+    return;
+  }
+  s.animT += dt;
+  if (s.shieldFlash > 0) s.shieldFlash -= dt;
+  if (s.shield > 0) { s.shield -= dt; if (s.shield <= 0) { s.shield = 0; Sound.shieldEnd(); } }
+  if (s.laser > 0) { s.laser -= dt; if (s.laser <= 0) { s.laser = 0; Sound.laserEnd(); } }
+  s.fireCd -= dt; s.hyperCd -= dt;
+  if (s.hyperT > 0) { s.hyperT -= dt; if (s.hyperT <= 0) exitHyperspace(); return; }
+  if (s.invuln > 0) s.invuln -= dt;
+
+  const P = CFG.PLANES[shipType];
+  const turn = P.turnSpeed * (s.swept ? P.turnSweptMult : 1);
+  if (Input.left()) s.angle -= turn * dt;
+  if (Input.right()) s.angle += turn * dt;
+  s.angle = normAngle(s.angle);
+  s.thrusting = !!Input.thrust();
+  if (s.thrusting) {
+    s.vx += Math.sin(s.angle) * P.thrust * dt;
+    s.vy -= Math.cos(s.angle) * P.thrust * dt;
+    if (Math.random() < 0.6) spawnExhaust(s);
+  }
+  let sp = Math.hypot(s.vx, s.vy);
+  const maxSp = s.swept ? P.maxSpeedSwept : P.maxSpeed;
+  if (sp > maxSp) { s.vx *= maxSp / sp; s.vy *= maxSp / sp; sp = maxSp; }
+  const fr = Math.exp(-CFG.SHIP_FRICTION * dt);
+  s.vx *= fr; s.vy *= fr;
+  s.x = wrap(s.x + s.vx * dt, W); s.y = wrap(s.y + s.vy * dt, H);
+
+  // Schwenkflügel mit Hysterese
+  if (!s.swept && sp > CFG.SWEEP_SPEED) s.swept = true;
+  else if (s.swept && sp < CFG.SWEEP_SPEED - 20) s.swept = false;
+
+  if (s.laser > 0) { if (Input.fire() && s.fireCd <= 0) fireLaser(s); }
+  else if (Input.fire() && s.fireCd <= 0 && G.bullets.length + (P.doubleShot ? 2 : 1) <= P.maxBullets) fireBullet(s);
+  if (G.hyperRequest && s.hyperCd <= 0) enterHyperspace();
+}
+
+function updateEnemy(dt) {
+  const e = G.enemy;
+  if (!e) {
+    if (G.ship.alive && G.nextWaveIn < 0) {
+      G.enemyTimer -= dt;
+      if (G.enemyTimer <= 0) {
+        spawnEnemy();
+        G.enemyTimer = rand(CFG.ENEMY_SPAWN_MIN, CFG.ENEMY_SPAWN_MAX) * Math.max(0.5, 1 - 0.05 * G.wave);
+      }
+    }
+    return;
+  }
+  e.turnT -= dt;
+  if (e.turnT <= 0) { e.vy = [-1, 0, 1][randInt(0, 2)] * Math.abs(e.vx) * 0.6; e.turnT = rand(0.8, 1.8); }
+  e.x += e.vx * dt; e.y = wrap(e.y + e.vy * dt, H);
+  e.travel += Math.abs(e.vx) * dt;
+  if (e.travel > W + 20) { G.enemy = null; return; }
+  e.fireT -= dt;
+  const s = G.ship;
+  if (e.fireT <= 0 && s.alive && s.hyperT <= 0 && e.x > 0 && e.x < W) {
+    const err = Math.max(0.08, CFG.ENEMY_AIM_ERROR - 0.04 * G.wave);
+    const a = Math.atan2(wrapDelta(s.y - e.y, H), wrapDelta(s.x - e.x, W)) + rand(-err, err);
+    G.enemyBullets.push({ x: e.x, y: e.y, vx: Math.cos(a) * CFG.ENEMY_BULLET_SPEED, vy: Math.sin(a) * CFG.ENEMY_BULLET_SPEED, life: CFG.ENEMY_BULLET_LIFE });
+    e.fireT = CFG.ENEMY_FIRE_INTERVAL * rand(0.8, 1.2);
+    Sound.enemyShoot();
+  }
+}
+
+function updateBullets(list, dt) {
+  for (const b of list) { b.x = wrap(b.x + b.vx * dt, W); b.y = wrap(b.y + b.vy * dt, H); b.life -= dt; }
+  return list.filter(b => b.life > 0);
+}
+
+/* ---------- Kollision (Kreis-Hitboxen, Screen-Wrap-bewusst) ---------- */
+/* ---------- Schild-Power-up ---------- */
+function updatePowerup(dt) {
+  const s = G.ship, p = G.powerup;
+  if (!p) {
+    if (s.alive) {
+      G.puTimer -= dt;
+      if (G.puTimer <= 0) spawnPowerup();
+    }
+    return;
+  }
+  p.x = wrap(p.x + p.vx * dt, W); p.y = wrap(p.y + p.vy * dt, H);
+  p.life -= dt; p.t += dt;
+  if (p.life <= 0) { G.powerup = null; G.puTimer = rand(CFG.POWERUP_SPAWN_MIN, CFG.POWERUP_SPAWN_MAX); return; }
+  if (s.alive && s.hyperT <= 0 && hits(s, CFG.SHIP_RADIUS + 2, p, CFG.POWERUP_RADIUS)) {
+    if (p.type === 'laser') {
+      s.laser = CFG.LASER_TIME;
+      explosion(p.x, p.y, 24, ['5', 'b', 'a', '9'], 50, 0.5);
+      Sound.laserPickup(); showMsg('SUPER LASER!', 1.2);
+    } else {
+      s.shield = CFG.SHIELD_TIME; s.shieldFlash = 0.3;
+      explosion(p.x, p.y, 24, ['5', 'e', 'd'], 50, 0.5);
+      Sound.powerup(); showMsg('SHIELD!', 1.2);
+    }
+    G.powerup = null; G.puTimer = rand(CFG.POWERUP_SPAWN_MIN, CFG.POWERUP_SPAWN_MAX);
+  }
+}
+function spawnPowerup() {
+  const s = G.ship;
+  let x, y, tries = 0;
+  do { x = rand(20, W - 20); y = rand(20, H - 20); } while (dist2({ x, y }, s) < 70 * 70 && ++tries < 20);
+  const a = rand(0, TAU);
+  const type = Math.random() < CFG.LASER_CHANCE ? 'laser' : 'shield';
+  G.powerup = { type, x, y, vx: Math.cos(a) * 12, vy: Math.sin(a) * 12, life: CFG.POWERUP_LIFETIME, t: 0 };
+}
+
+/* ---------- Superlaser: Strahl durchschlägt alles auf seiner Linie ---------- */
+// Abstand² von Punkt (px,py) zur Strecke (x1,y1)-(x2,y2)
+function segDist2(px, py, x1, y1, x2, y2) {
+  const dx = x2 - x1, dy = y2 - y1, l2 = dx * dx + dy * dy;
+  let t = l2 ? ((px - x1) * dx + (py - y1) * dy) / l2 : 0;
+  t = Math.max(0, Math.min(1, t));
+  const ex = x1 + t * dx - px, ey = y1 + t * dy - py;
+  return ex * ex + ey * ey;
+}
+// prüft auch die Kopien am gegenüberliegenden Rand (Screen-Wrap)
+function beamHits(b, x, y, r) {
+  for (const ox of [-W, 0, W]) for (const oy of [-H, 0, H]) {
+    if (segDist2(x + ox, y + oy, b.x1, b.y1, b.x2, b.y2) < r * r) return true;
+  }
+  return false;
+}
+function fireLaser(s) {
+  const g = shipGeom(s), P = CFG.PLANES[shipType];
+  const fx = Math.sin(s.angle), fy = -Math.cos(s.angle), rx = Math.cos(s.angle), ry = Math.sin(s.angle);
+  const lats = P.doubleShot ? [-g.gunLat, g.gunLat] : [0];  // Tornado: zwei parallele Strahlen
+  for (const lat of lats) {
+    const x1 = s.x + fx * g.nose + rx * lat, y1 = s.y + fy * g.nose + ry * lat;
+    const b = { x1, y1, x2: x1 + fx * CFG.LASER_LENGTH, y2: y1 + fy * CFG.LASER_LENGTH, t: CFG.LASER_SHOW };
+    G.beams.push(b);
+    G.flashes.push({ x: x1, y: y1, t: 0.08 });
+    for (const a of G.asteroids.slice()) if (!a.dead && beamHits(b, a.x, a.y, a.r)) destroyAsteroid(a, true);
+    if (G.enemy && beamHits(b, G.enemy.x, G.enemy.y, CFG.ENEMY_RADIUS + 1)) destroyEnemy(true);
+    for (const eb of G.enemyBullets) if (beamHits(b, eb.x, eb.y, 2)) eb.life = 0;
+  }
+  addShake(1);
+  s.fireCd = CFG.LASER_COOLDOWN;
+  Sound.laser();
+}
+// Treffer auf den Schild: aufleuchten + Geräusch (Ton höchstens alle 0,15 s)
+function shieldHit(s) {
+  if (s.shieldFlash < 0.15) Sound.shieldHit();
+  s.shieldFlash = 0.3;
+}
+// Kollisionen bei aktivem Schild: Asteroiden prallen ab, Feindschüsse werden geschluckt
+function shieldCollisions(s) {
+  const R = CFG.SHIELD_RADIUS;
+  for (const a of G.asteroids) {
+    if (a.dead) continue;
+    const dx = wrapDelta(a.x - s.x, W), dy = wrapDelta(a.y - s.y, H);
+    const d = Math.hypot(dx, dy) || 0.01, minD = R + a.r * 0.9;
+    if (d >= minD) continue;
+    const nx = dx / d, ny = dy / d;
+    const rel = (a.vx - s.vx) * nx + (a.vy - s.vy) * ny;
+    if (rel < 0) { a.vx -= 2 * rel * nx; a.vy -= 2 * rel * ny; }   // abprallen
+    a.x = wrap(a.x + nx * (minD - d), W); a.y = wrap(a.y + ny * (minD - d), H);
+    for (let i = 0; i < 6; i++) addParticle(s.x + nx * R, s.y + ny * R, nx * rand(20, 60) + rand(-20, 20), ny * rand(20, 60) + rand(-20, 20), rand(0.15, 0.3), ['5', 'e', 'd']);
+    addShake(1);
+    shieldHit(s);
+  }
+  for (const b of G.enemyBullets) {
+    if (b.life > 0 && hits(b, 1, s, R)) { b.life = 0; shieldHit(s); }
+  }
+  if (G.enemy && hits(s, R, G.enemy, CFG.ENEMY_RADIUS)) { destroyEnemy(true); shieldHit(s); }
+}
+
+function collisions() {
+  const s = G.ship, e = G.enemy;
+  const shielded = s.alive && s.hyperT <= 0 && s.shield > 0;
+  const shipVulnerable = s.alive && s.hyperT <= 0 && s.invuln <= 0 && !shielded;
+  if (shielded) shieldCollisions(s);
+
+  for (const b of G.bullets) {
+    if (b.life <= 0) continue;
+    for (const a of G.asteroids) {
+      if (!a.dead && hits(b, 1, a, a.r)) { b.life = 0; destroyAsteroid(a, true); break; }
+    }
+    if (b.life > 0 && G.enemy && hits(b, 1, G.enemy, CFG.ENEMY_RADIUS)) { b.life = 0; destroyEnemy(true); }
+  }
+  for (const b of G.enemyBullets) {
+    if (b.life <= 0) continue;
+    if (shipVulnerable && s.alive && hits(b, 1, s, CFG.SHIP_RADIUS)) { b.life = 0; killShip(); continue; }
+    for (const a of G.asteroids) {
+      if (!a.dead && hits(b, 1, a, a.r)) { b.life = 0; destroyAsteroid(a, false); break; }
+    }
+  }
+  if (shipVulnerable) {
+    for (const a of G.asteroids) {
+      if (!a.dead && s.alive && hits(s, CFG.SHIP_RADIUS, a, a.r * 0.9)) { destroyAsteroid(a, true); killShip(); break; }
+    }
+    if (s.alive && G.enemy && hits(s, CFG.SHIP_RADIUS, G.enemy, CFG.ENEMY_RADIUS)) { destroyEnemy(true); killShip(); }
+  }
+  if (G.enemy) {
+    for (const a of G.asteroids) {
+      if (!a.dead && G.enemy && hits(G.enemy, CFG.ENEMY_RADIUS, a, a.r)) { destroyAsteroid(a, false); destroyEnemy(false); break; }
+    }
+  }
+  G.bullets = G.bullets.filter(b => b.life > 0);
+  G.enemyBullets = G.enemyBullets.filter(b => b.life > 0);
+  G.asteroids = G.asteroids.filter(a => !a.dead);
+}
+
+function updatePlay(dt) {
+  updateShip(dt);
+  G.bullets = updateBullets(G.bullets, dt);
+  G.enemyBullets = updateBullets(G.enemyBullets, dt);
+  updateEnemy(dt);
+  updatePowerup(dt);
+  collisions();
+  G.hyperRequest = false;
+
+  // Welle geräumt?
+  if (G.asteroids.length === 0) {
+    if (G.nextWaveIn < 0) G.nextWaveIn = CFG.WAVE_DELAY;
+    G.nextWaveIn -= dt;
+    if (G.nextWaveIn <= 0) { G.nextWaveIn = -1; spawnWave(); }
+  }
+  Sound.setThrust(G.ship.alive && G.ship.thrusting);
+  Sound.setSiren(!!G.enemy);
+
+  if (G.lives <= 0 && !G.ship.alive) {
+    G.goTimer -= dt;
+    if (G.goTimer <= 0) endGame();
+  }
+}
+
+/* ---------- Eingaben, die einmal pro Frame ausgewertet werden ---------- */
+function handleFrameInput() {
+  if (state !== STATE.ENTRY && wasPressed('KeyM')) Sound.toggleMute();
+  if (state === STATE.TITLE) {
+    if (wasPressed('ArrowLeft', 'ArrowRight', 'KeyA', 'KeyD')) {
+      selectPlane(shipType === 'tornado' ? 'eurofighter' : 'tornado');
+      titleT = 0;
+      Sound.select();
+    }
+    if (wasPressed('KeyH')) showScores(true);
+    if (wasPressed('Space', 'Enter', 'NumpadEnter')) startGame();
+  } else if (state === STATE.PLAY) {
+    if (wasPressed('KeyP', 'Escape')) setPaused(!paused);
+    if (!paused && wasPressed('ShiftLeft', 'ShiftRight')) G.hyperRequest = true;
+  } else if (state === STATE.GAMEOVER) {
+    if (G.overT > 1.5 && wasPressed('Space', 'Enter', 'NumpadEnter', 'Escape')) {
+      if (G.qualifies) { state = STATE.ENTRY; G.overT = 0; } else showScores(false);
+    }
+  } else if (state === STATE.SCORES) {
+    if (wasPressed('ArrowLeft', 'ArrowRight', 'KeyA', 'KeyD')) {
+      selectPlane(shipType === 'tornado' ? 'eurofighter' : 'tornado');
+      G.overT = Math.min(G.overT, 1); G.fromTitle = true; Sound.select();
+    } else if (G.overT > 0.4 && wasPressed('Space', 'Enter', 'NumpadEnter', 'Escape', 'KeyH')) toTitle();
+  }
+  pressed = [];
+}
+
+/* =====================================================================
+   10. RENDERING
+   ===================================================================== */
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+ctx.imageSmoothingEnabled = false;
+
+function resize() {
+  // ganzzahlige Skalierung in echten Gerätepixeln
+  const dpr = window.devicePixelRatio || 1;
+  const bar = document.querySelector('.gh-bar');            // Game Hub bar on top, if present
+  const availH = innerHeight - (bar ? bar.offsetHeight : 0);
+  const s = Math.max(1, Math.floor(Math.min(innerWidth * dpr / W, availH * dpr / H)));
+  canvas.style.width = (W * s / dpr) + 'px';
+  canvas.style.height = (H * s / dpr) + 'px';
+}
+addEventListener('resize', resize);
+
+// Zeichnet ein zentriertes Bild, bei Bedarf zusätzlich am gegenüberliegenden Rand
+function drawWrapped(img, x, y, wrapX = true) {
+  const hw = img.width / 2, hh = img.height / 2;
+  for (const ox of wrapX ? [-W, 0, W] : [0]) {
+    for (const oy of [-H, 0, H]) {
+      const px = x + ox, py = y + oy;
+      if (px + hw < 0 || px - hw > W || py + hh < 0 || py - hh > H) continue;
+      ctx.drawImage(img, Math.round(px - hw), Math.round(py - hh));
+    }
+  }
+}
+
+// Pixel-Schrift. color: Paletten-Ziffer oder Array mit 5 Ziffern (Farbe je Zeile)
+function textWidth(str, scale = 1) { return str.length * 4 * scale - scale; }
+function drawText(str, x, y, color, scale = 1, align = 'left', shadow = null) {
+  str = String(str).toUpperCase();
+  if (shadow) drawText(str, x + scale, y + scale, shadow, scale, align);
+  const w = textWidth(str, scale);
+  if (align === 'center') x = Math.round(x - w / 2);
+  else if (align === 'right') x = x - w;
+  for (let i = 0; i < str.length; i++) {
+    const g = FONT[str[i]] || FONT['?'];
+    for (let r = 0; r < 5; r++) {
+      ctx.fillStyle = C(Array.isArray(color) ? color[r] : color);
+      for (let c = 0; c < 3; c++) if (g[r * 3 + c] === '1') ctx.fillRect(x + i * 4 * scale + c * scale, y + r * scale, scale, scale);
+    }
+  }
+}
+
+function shipSprite(type, swept, flame, angle) {
+  return SHIP_SPRITES[type][swept ? 1 : 0][flame][dirIndex(angle)];
+}
+
+function drawStars() {
+  for (const st of STARS) {
+    if (st.layer === 2 && Math.sin(st.tw) > 0.85) continue; // Funkeln
+    ctx.fillStyle = C(st.c);
+    ctx.fillRect(st.x | 0, st.y | 0, 1, 1);
+  }
+}
+function drawAsteroids() {
+  for (const a of G.asteroids) {
+    const frames = ASTEROID_SPRITES[a.size][a.variant];
+    const fi = Math.floor(a.rot / TAU * CFG.ASTEROID_FRAMES) % CFG.ASTEROID_FRAMES;
+    drawWrapped(frames[fi], a.x, a.y);
+  }
+}
+// Pixel-Punkte eines Kreises (einmal berechnet) für den Schild
+const SHIELD_RING = (() => {
+  const pts = [], seen = new Set(), r = CFG.SHIELD_RADIUS;
+  for (let i = 0; i < 360; i++) {
+    const a = i * TAU / 360, x = Math.round(Math.cos(a) * r), y = Math.round(Math.sin(a) * r), k = x + ',' + y;
+    if (!seen.has(k)) { seen.add(k); pts.push([x, y, Math.atan2(y, x)]); }
+  }
+  return pts;
+})();
+function drawShield() {
+  const s = G.ship;
+  if (!s || !s.alive || s.hyperT > 0 || s.shield <= 0) return;
+  if (s.shield < 1.5 && Math.floor(s.shield * 10) % 2 === 0 && s.shieldFlash <= 0) return; // läuft bald ab
+  const t = performance.now() / 1000, flash = s.shieldFlash > 0;
+  const cx = Math.round(s.x), cy = Math.round(s.y);
+  for (const [x, y, a] of SHIELD_RING) {
+    // schimmernde Welle, die um den Schild läuft
+    const w = Math.sin(a * 3 - t * 6);
+    if (!flash && w < -0.6) continue;
+    ctx.fillStyle = C(flash ? '5' : w > 0.5 ? 'e' : 'd');
+    ctx.fillRect(cx + x, cy + y, 1, 1);
+    if (flash) { ctx.fillStyle = C('e'); ctx.fillRect(cx + Math.round(x * 0.9), cy + Math.round(y * 0.9), 1, 1); }
+  }
+}
+function drawBeams() {
+  for (const b of G.beams) {
+    const k = b.t / CFG.LASER_SHOW;               // 1 = frisch, 0 = verblasst
+    const dx = b.x2 - b.x1, dy = b.y2 - b.y1, len = Math.hypot(dx, dy);
+    const ux = dx / len, uy = dy / len, nx = -uy, ny = ux;
+    const flick = Math.floor(performance.now() / 30) % 2;
+    for (let i = 0; i <= len; i++) {
+      const x = b.x1 + ux * i, y = b.y1 + uy * i;
+      if (k > 0.4) { // breiter Glow
+        ctx.fillStyle = C((i + flick) % 3 ? '9' : 'a');
+        ctx.fillRect(Math.round(x + nx * 1.5), Math.round(y + ny * 1.5), 1, 1);
+        ctx.fillRect(Math.round(x - nx * 1.5), Math.round(y - ny * 1.5), 1, 1);
+      }
+      ctx.fillStyle = C(k > 0.6 ? '5' : k > 0.3 ? 'b' : 'a');
+      ctx.fillRect(Math.round(x), Math.round(y), 1, 1);
+    }
+  }
+}
+function drawPowerup() {
+  const p = G.powerup;
+  if (!p) return;
+  if (p.life < 3 && Math.floor(p.life * 8) % 2 === 0) return; // läuft bald ab
+  const laser = p.type === 'laser';
+  const img = laser ? SHIP_SPRITES.laserPowerup : SHIP_SPRITES.powerup, bob = Math.round(Math.sin(p.t * 4));
+  drawWrapped(img, p.x, p.y + bob);
+  // pulsierender Ring
+  const r = 7 + Math.round((Math.sin(p.t * 5) + 1) * 1.5);
+  ctx.fillStyle = C(Math.floor(p.t * 8) % 2 ? (laser ? 'b' : 'e') : (laser ? '9' : 'd'));
+  for (let i = 0; i < 16; i++) {
+    const a = i * TAU / 16 + p.t;
+    ctx.fillRect(Math.round(p.x + Math.cos(a) * r), Math.round(p.y + bob + Math.sin(a) * r), 1, 1);
+  }
+}
+function drawShip() {
+  const s = G.ship;
+  if (!s || !s.alive || s.hyperT > 0) return;
+  if (s.invuln > 0 && s.shield <= 0 && Math.floor(s.invuln * 12) % 2 === 0) return; // Blinken
+  const flame = s.thrusting ? 1 + (Math.floor(s.animT * 24) % 2) : 0;
+  drawWrapped(shipSprite(shipType, s.swept, flame, s.angle), s.x, s.y);
+}
+function drawEnemy() {
+  const e = G.enemy;
+  if (!e) return;
+  drawWrapped(SHIP_SPRITES.enemy[dirIndex(Math.atan2(e.vx, -e.vy))], e.x, e.y, false);
+}
+function drawBullets() {
+  for (const b of G.bullets) {
+    ctx.fillStyle = C('a'); ctx.fillRect(Math.round(b.x - b.vx * 0.012), Math.round(b.y - b.vy * 0.012), 1, 1);
+    ctx.fillStyle = C('b'); ctx.fillRect(Math.round(b.x) - 1, Math.round(b.y) - 1, 2, 2);
+  }
+  const blink = Math.floor(performance.now() / 80) % 2;
+  for (const b of G.enemyBullets) {
+    ctx.fillStyle = C(blink ? '9' : 'e');
+    ctx.fillRect(Math.round(b.x) - 1, Math.round(b.y) - 1, 2, 2);
+  }
+}
+function drawParticles() {
+  for (const p of G.particles) {
+    const k = 1 - p.life / p.max;
+    ctx.fillStyle = C(p.colors[Math.min(p.colors.length - 1, Math.floor(k * p.colors.length))]);
+    ctx.fillRect(Math.round(p.x), Math.round(p.y), p.size, p.size);
+  }
+  for (const f of G.flashes) {
+    const x = Math.round(f.x), y = Math.round(f.y);
+    ctx.fillStyle = C('b'); ctx.fillRect(x - 1, y, 3, 1); ctx.fillRect(x, y - 1, 1, 3);
+    ctx.fillStyle = C('5'); ctx.fillRect(x, y, 1, 1);
+  }
+}
+
+function drawHUD() {
+  drawText(String(G.score).padStart(6, '0'), 4, 4, '5', 1, 'left', '1');
+  const icon = shipType === 'tornado' ? SHIP_SPRITES.miniTornado : SHIP_SPRITES.miniEurofighter;
+  const shown = Math.min(G.lives, 6);
+  for (let i = 0; i < shown; i++) ctx.drawImage(icon, 4 + i * 11, 12);
+  const sh = G.ship && G.ship.alive ? G.ship.shield : 0;
+  if (sh > 0) { // Restzeit des Schilds
+    ctx.fillStyle = C('1'); ctx.fillRect(4, 22, 40, 3);
+    ctx.fillStyle = C(sh < 1.5 ? 'd' : 'e'); ctx.fillRect(4, 22, Math.ceil(40 * sh / CFG.SHIELD_TIME), 3);
+  }
+  const ls = G.ship && G.ship.alive ? G.ship.laser : 0;
+  if (ls > 0) { // Restzeit des Superlasers
+    const ly = sh > 0 ? 27 : 22;
+    ctx.fillStyle = C('1'); ctx.fillRect(4, ly, 40, 3);
+    ctx.fillStyle = C(ls < 2 ? '9' : 'a'); ctx.fillRect(4, ly, Math.ceil(40 * ls / CFG.LASER_TIME), 3);
+  }
+  if (G.lives > 6) drawText('+' + (G.lives - 6), 4 + 6 * 11, 14, '4');
+  drawText('HI ' + highscore, W / 2, 4, '3', 1, 'center');
+  drawText('WAVE ' + G.wave, W - 4, 4, 'e', 1, 'right', '1');
+  if (Sound.muted) drawText('SOUND OFF', W - 4, H - 9, '3', 1, 'right');
+
+  if (G.msgT > 0 && Math.floor(G.msgT * 6) % 2 === 0) drawText(G.msg, W / 2, 84, 'b', 2, 'center', '1');
+  const s = G.ship;
+  if (s && !s.alive && G.lives > 0 && s.respawnT <= 0) drawText('WAITING FOR A CLEAR CENTER ...', W / 2, H / 2 + 24, '4', 1, 'center');
+}
+
+function drawTitle() {
+  const grad = ['b', 'b', 'a', 'a', '9'];
+  drawText('IMPOSSIBLE', W / 2, 12, grad, 4, 'center', '1');
+  drawText('MISSION', W / 2, 38, 'e', 3, 'center', '1');
+
+  // Auswahl mit Vorschau
+  const opts = [['tornado', 'TORNADO', 112], ['eurofighter', 'EUROFIGHTER', 208]];
+  for (const [type, label, cx] of opts) {
+    const sel = shipType === type;
+    const x0 = cx - 34, y0 = 70, w = 68, h = 78;
+    ctx.fillStyle = C('1'); ctx.fillRect(x0, y0, w, h);
+    ctx.fillStyle = C(sel ? (Math.floor(titleT * 4) % 2 ? 'b' : 'a') : '2');
+    ctx.fillRect(x0, y0, w, 1); ctx.fillRect(x0, y0 + h - 1, w, 1);
+    ctx.fillRect(x0, y0, 1, h); ctx.fillRect(x0 + w - 1, y0, 1, h);
+    const angle = sel ? titleT * 0.8 : 0;
+    const swept = type === 'tornado' && Math.floor(titleT / 1.6) % 2 === 1;
+    const flame = sel ? 1 + Math.floor(titleT * 24) % 2 : 0;
+    const img = shipSprite(type, swept, flame, angle); // Vorschau doppelt groß
+    ctx.drawImage(img, cx - img.width, y0 + 34 - img.height, img.width * 2, img.height * 2);
+    drawText(label, cx, y0 + h - 10, sel ? '5' : '3', 1, 'center');
+  }
+  // Pfeile zur Auswahl und Fähigkeiten des gewählten Jets
+  if (Math.floor(titleT * 2) % 2 === 0) { drawText('<', 66, 106, 'b', 2, 'center'); drawText('>', 254, 106, 'b', 2, 'center'); }
+  const info = CFG.PLANES[shipType].info;
+  drawText(info[0], W / 2, 152, 'e', 1, 'center');
+  drawText(info[1], W / 2, 160, '4', 1, 'center');
+  if (Math.floor(titleT * 2) % 2 === 0) drawText('SPACE OR ENTER: START', W / 2, 172, 'b', 1, 'center', '1');
+  drawText(PLANE_NAME[shipType] + ' HIGH SCORE ' + highscore, W / 2, 184, 'e', 1, 'center');
+
+  drawText('ARROWS/WASD: TURN + THRUST', W / 2, 196, '3', 1, 'center');
+  drawText('SPACE: FIRE   SHIFT: HYPERSPACE', W / 2, 205, '3', 1, 'center');
+  drawText('P/ESC: PAUSE   M: SOUND ON/OFF', W / 2, 214, '3', 1, 'center');
+  drawText('H: HIGH SCORES', W / 2, 223, '3', 1, 'center');
+  if (Sound.muted) drawText('SOUND OFF', W - 4, H - 9, '9', 1, 'right');
+}
+
+function drawGameOver() {
+  drawText('GAME OVER', W / 2, 60, ['9', '9', 'a', 'a', 'b'], 3, 'center', '1');
+  drawText('SCORE ' + G.score, W / 2, 96, '5', 2, 'center', '1');
+  drawText('HIGH SCORE ' + highscore, W / 2, 116, 'e', 1, 'center');
+  drawText('WAVE ' + G.wave, W / 2, 126, '4', 1, 'center');
+  if (G.newRecord && Math.floor(G.overT * 4) % 2 === 0) drawText('NEW RECORD!', W / 2, 142, 'b', 2, 'center', '1');
+  if (hub && G.submit) {
+    const r = G.submit;
+    if (r.pending) drawText('SUBMITTING SCORE ...', W / 2, 160, '4', 1, 'center');
+    else if (r.ok) drawText('RANK ' + r.rank + ' OF ' + r.players + (r.personalBest ? ' - PERSONAL BEST!' : ''), W / 2, 160, 'b', 1, 'center', '1');
+    else if (r.queued) drawText('OFFLINE - SCORE WILL BE SENT LATER', W / 2, 160, '4', 1, 'center');
+    else drawText('SCORE NOT SAVED', W / 2, 160, '9', 1, 'center');
+  }
+  if (G.qualifies) drawText('YOU MADE THE HIGH SCORE LIST!', W / 2, 176, 'e', 1, 'center');
+  else if (G.overT > 1.5) drawText('SPACE: HIGH SCORES', W / 2, 176, '4', 1, 'center');
+}
+
+function drawEntry() {
+  drawText('NEW ENTRY!', W / 2, 36, ['b', 'b', 'a', 'a', '9'], 3, 'center', '1');
+  drawText('RANK ' + rankFor(G.score) + '  -  ' + G.score + ' POINTS', W / 2, 70, '5', 1, 'center');
+  drawText('YOUR NAME:', W / 2, 94, '4', 1, 'center');
+  const bw = NAME_MAX * 8 + 12, bx = Math.round(W / 2 - bw / 2), by = 106;
+  ctx.fillStyle = C('1'); ctx.fillRect(bx, by, bw, 24);
+  ctx.fillStyle = C('b');
+  ctx.fillRect(bx, by, bw, 1); ctx.fillRect(bx, by + 23, bw, 1); ctx.fillRect(bx, by, 1, 24); ctx.fillRect(bx + bw - 1, by, 1, 24);
+  drawText(G.name, bx + 7, by + 6, 'e', 2);
+  if (G.name.length < NAME_MAX && Math.floor(G.overT * 3) % 2 === 0) { ctx.fillStyle = C('5'); ctx.fillRect(bx + 7 + G.name.length * 8, by + 17, 6, 2); }
+  drawText('TYPE LETTERS, BACKSPACE: DELETE', W / 2, 146, '3', 1, 'center');
+  drawText('ENTER: SAVE', W / 2, 158, 'b', 1, 'center', '1');
+}
+
+function drawScores() {
+  drawText('HIGH SCORES', W / 2, 8, ['b', 'b', 'a', 'a', '9'], 3, 'center', '1');
+  // jet of this list, with arrows to switch
+  const pn = PLANE_NAME[shipType];
+  drawText(pn, W / 2, 30, 'e', 1, 'center', '1');
+  if (Math.floor(G.overT * 2) % 2 === 0) { drawText('<', W / 2 - textWidth(pn) / 2 - 10, 30, 'b', 1, 'center'); drawText('>', W / 2 + textWidth(pn) / 2 + 10, 30, 'b', 1, 'center'); }
+  const y0 = 44;
+  drawText('NO.', 52, y0, '3', 1, 'right');
+  drawText('NAME', 62, y0, '3');
+  drawText('SCORE', 196, y0, '3', 1, 'right');
+  drawText('WAVE', 236, y0, '3', 1, 'right');
+  drawText('JET', 248, y0, '3');
+  ctx.fillStyle = C('2'); ctx.fillRect(36, y0 + 7, 248, 1);
+  for (let i = 0; i < SB_SIZE; i++) {
+    const y = y0 + 12 + i * 12, e = scoreboard[i];
+    const hi = i === G.rank && (hub || !G.fromTitle);
+    if (hi && Math.floor(G.overT * 4) % 2 === 1) continue; // neuer Eintrag blinkt
+    const col = hi ? 'b' : i === 0 ? 'e' : i < 3 ? '5' : '4';
+    drawText((i + 1) + '.', 52, y, col, 1, 'right');
+    if (!e) { drawText('--------', 62, y, '2'); continue; }
+    drawText(e.name, 62, y, col);
+    drawText(String(e.score), 196, y, col, 1, 'right');
+    drawText(String(e.wave), 236, y, col, 1, 'right');
+    ctx.drawImage(e.plane === 'eurofighter' ? SHIP_SPRITES.miniEurofighter : SHIP_SPRITES.miniTornado, 250, y - 2);
+  }
+  if (hub) {
+    const meOutside = hubMe && hubMe.rank > SB_SIZE;
+    drawText(meOutside ? 'YOU: RANK ' + hubMe.rank + ' - ' + hubMe.score + ' POINTS' : hubPlayers + ' PLAYERS - LIVE', W / 2, 180, meOutside ? 'b' : '3', 1, 'center');
+  }
+  if (Math.floor(G.overT * 2) % 2 === 0) drawText('<>: OTHER JET   SPACE: BACK TO TITLE', W / 2, 192, '4', 1, 'center');
+}
+
+function drawPause() {
+  ctx.globalAlpha = 0.6; ctx.fillStyle = C('0'); ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1;
+  drawText('PAUSE', W / 2, 96, 'b', 3, 'center', '1');
+  drawText('P/ESC: RESUME   M: SOUND', W / 2, 124, '4', 1, 'center');
+}
+
+function render() {
+  ctx.fillStyle = C('0');
+  ctx.fillRect(0, 0, W, H);
+  const sh = Math.round(G.shake);
+  const ox = sh ? randInt(-sh, sh) : 0, oy = sh ? randInt(-sh, sh) : 0;
+  ctx.save();
+  ctx.translate(ox, oy);
+  drawStars();
+  drawAsteroids();
+  if (state === STATE.PLAY) { drawPowerup(); drawEnemy(); drawBullets(); drawBeams(); drawShip(); drawShield(); }
+  drawParticles();
+  ctx.restore();
+
+  if (state === STATE.TITLE) drawTitle();
+  else if (state === STATE.PLAY) { drawHUD(); if (paused) drawPause(); }
+  else if (state === STATE.GAMEOVER) drawGameOver();
+  else if (state === STATE.ENTRY) drawEntry();
+  else drawScores();
+}
+
+/* =====================================================================
+   11. GAME-LOOP (requestAnimationFrame + Akkumulator)
+   ===================================================================== */
+let last = performance.now(), acc = 0;
+function frame(t) {
+  const dt = Math.min(0.1, (t - last) / 1000);
+  last = t;
+  handleFrameInput();
+  if (!(state === STATE.PLAY && paused)) {
+    acc += dt;
+    while (acc >= CFG.STEP) { update(CFG.STEP); acc -= CFG.STEP; }
+  }
+  render();
+  requestAnimationFrame(frame);
+}
+
+buildShipSprites();
+buildAsteroidSprites();
+makeDemo();
+resize();
+requestAnimationFrame(t => { last = t; frame(t); });
+</script>
+</body>
+</html>

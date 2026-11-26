@@ -1,0 +1,14 @@
+{
+  "title": "RackPusher",
+  "description": "Sokoban in the data center: dock the generators, power the circuits and push every server rack onto a live bay. Push only, never pull.",
+  "icon": "🗄️",
+  "order": 1,
+  "verify": "module",
+  "score": {
+    "label": "Moves",
+    "order": "asc",
+    "format": "int",
+    "tiebreak": [{ "key": "pushes", "order": "asc" }],
+    "columns": [{ "key": "pushes", "label": "Pushes" }]
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "title": "Impossible Mission",
+  "description": "Retro space shooter: fly a Tornado or a Eurofighter, blast asteroids and enemy jets, grab shields and the super laser. How many waves can you survive?",
+  "icon": "✈️",
+  "order": 3,
+  "verify": "bounds",
+  "bounds": { "min": 10, "max": 9999990 },
+  "boards": [
+    { "id": "tornado", "name": "Tornado" },
+    { "id": "eurofighter", "name": "Eurofighter" }
+  ],
+  "score": {
+    "label": "Score",
+    "order": "desc",
+    "format": "int",
+    "columns": [
+      { "key": "wave", "label": "Wave" }
+    ]
+  }
+}

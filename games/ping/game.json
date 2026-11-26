@@ -1,0 +1,14 @@
+{
+  "title": "Ping!",
+  "description": "Reaction test: wait until the server lamp turns green, then react as fast as you can. Five rounds, the average counts.",
+  "icon": "🟢",
+  "order": 2,
+  "verify": "bounds",
+  "bounds": { "min": 100, "max": 3000 },
+  "score": {
+    "label": "Average",
+    "order": "asc",
+    "format": "ms",
+    "columns": [{ "key": "best", "label": "Best", "format": "ms" }]
+  }
+}

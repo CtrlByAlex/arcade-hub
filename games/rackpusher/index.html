@@ -1,0 +1,1002 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>RackPusher – Data Center Sokoban</title>
+<!-- Game Hub: name prompt, leaderboard, live updates. Missing when opened as a local file; the game then runs standalone. -->
+<script src="/shared/hub.js"></script>
+<style>
+  :root {
+    --bg: #0d1117; --panel: #161b22; --panel2: #1f2630; --line: #2d3540;
+    --text: #e6edf3; --muted: #8b949e; --accent: #3fb950; --amber: #f2b33d; --red: #f85149;
+    --cA: #39c5f0; --cB: #d07cff;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: radial-gradient(ellipse at top, #16202c 0%, var(--bg) 60%);
+    color: var(--text);
+    font-family: "Segoe UI", system-ui, -apple-system, Roboto, Helvetica, Arial, sans-serif;
+    display: flex; flex-direction: column; align-items: center; overflow-x: hidden;
+    -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent;
+  }
+  header { width: 100%; max-width: 1040px; padding: 14px 16px 6px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .brand { display: flex; align-items: center; gap: 10px; }
+  .logo { width: 34px; height: 34px; border-radius: 8px; background: #111820; border: 1px solid var(--line); display: grid; place-items: center; }
+  h1 { font-size: 20px; margin: 0; letter-spacing: .3px; }
+  h1 span { color: var(--accent); }
+  .sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .hdr-right { display: flex; gap: 8px; align-items: center; }
+  select, button { font: inherit; color: var(--text); background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; cursor: pointer; }
+  button:hover, select:hover { border-color: #46515f; background: #252e3a; }
+  button:active { transform: translateY(1px); }
+  button:disabled { opacity: .4; cursor: default; transform: none; }
+  button.primary { background: #238636; border-color: #2ea043; }
+  button.primary:hover { background: #2ea043; }
+
+  .stats { width: 100%; max-width: 1040px; padding: 6px 16px; display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
+  .stat { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; min-width: 0; }
+  .stat .k { font-size: 11px; text-transform: uppercase; letter-spacing: .8px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .stat .v { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .stat .v small { font-size: 12px; color: var(--muted); font-weight: 500; }
+  .stat .v.done { color: var(--accent); }
+  .sm { display: none; }
+  .circuits { display: flex; gap: 6px; margin-top: 4px; }
+  .chip { font-size: 12px; font-weight: 700; padding: 1px 8px; border-radius: 99px; border: 1px solid; opacity: .45; }
+  .chip.on { opacity: 1; box-shadow: 0 0 10px currentColor; }
+  .chip.A { color: var(--cA); } .chip.B { color: var(--cB); }
+
+  .briefing { width: 100%; max-width: 1040px; padding: 2px 16px 6px; }
+  .briefing div { background: rgba(57,197,240,.06); border: 1px solid rgba(57,197,240,.22); border-radius: 10px; padding: 8px 12px; font-size: 13px; color: #b9c6d3; }
+  .briefing b { color: var(--text); }
+
+  main { width: 100%; max-width: 1040px; padding: 6px 16px; flex: 1; display: flex; flex-direction: column; align-items: center; }
+  #stage { position: relative; width: 100%; flex: 1; min-height: 280px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; display: grid; place-items: center; overflow: hidden; touch-action: none; }
+  canvas { display: block; }
+  #msg { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); background: rgba(248,81,73,.15); border: 1px solid rgba(248,81,73,.5); color: #ffb3ad; padding: 6px 12px; border-radius: 8px; font-size: 13px; white-space: nowrap; opacity: 0; transition: opacity .25s; pointer-events: none; }
+  #msg.show { opacity: 1; }
+  #toast { position: absolute; left: 50%; top: 12px; transform: translateX(-50%) translateY(-8px); background: rgba(63,185,80,.15); border: 1px solid rgba(63,185,80,.5); color: #aff5b4; padding: 6px 12px; border-radius: 8px; font-size: 13px; white-space: nowrap; opacity: 0; transition: opacity .25s, transform .25s; pointer-events: none; }
+  #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  #toast.off { background: rgba(248,81,73,.15); border-color: rgba(248,81,73,.5); color: #ffb3ad; }
+
+  .overlay { position: fixed; inset: 0; background: rgba(8,12,18,.78); backdrop-filter: blur(3px); display: none; align-items: center; justify-content: center; padding: 16px; z-index: 10; }
+  .overlay.show { display: flex; }
+  .card { background: var(--panel2); border: 1px solid var(--line); border-radius: 14px; padding: 22px 24px; text-align: center; max-width: 380px; width: 100%; box-shadow: 0 20px 60px rgba(0,0,0,.5); }
+  .card h2 { margin: 6px 0 4px; font-size: 22px; color: var(--accent); }
+  .card p { margin: 6px 0; color: var(--muted); }
+  .card .big { color: var(--text); font-size: 15px; }
+  .card .row { display: flex; gap: 8px; justify-content: center; margin-top: 16px; flex-wrap: wrap; }
+  .badge { display: inline-block; margin-top: 4px; padding: 2px 8px; border-radius: 99px; background: rgba(63,185,80,.15); color: var(--accent); font-size: 12px; }
+
+  .score-status { margin-top: 12px; font-size: 13px; color: var(--muted); min-height: 18px; }
+  .score-status.ok { color: var(--accent); } .score-status.err { color: #ffb3ad; }
+  .help-card { max-width: 560px; text-align: left; max-height: 90vh; overflow: auto; }
+  .help-card h2 { color: var(--text); text-align: center; }
+  .legend { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 14px; margin: 12px 0; }
+  .legend div { display: flex; align-items: center; gap: 10px; font-size: 13px; color: #c9d1d9; }
+  .legend canvas { flex: none; border-radius: 6px; }
+  .rules { font-size: 13px; color: #c9d1d9; line-height: 1.55; padding-left: 18px; margin: 8px 0; }
+  .rules b { color: var(--text); }
+
+  .controls { width: 100%; max-width: 1040px; padding: 10px 16px 16px; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .btns { display: flex; gap: 8px; flex-wrap: wrap; }
+  .help { font-size: 12px; color: var(--muted); line-height: 1.5; }
+  kbd { font-family: ui-monospace, Consolas, monospace; font-size: 11px; background: #0d1117; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; color: var(--text); }
+  .dpad { display: grid; grid-template-columns: repeat(3, 52px); grid-template-rows: repeat(2, 52px); gap: 6px; }
+  .dpad button { padding: 0; font-size: 20px; border-radius: 10px; }
+  .dpad .up { grid-column: 2; grid-row: 1; } .dpad .left { grid-column: 1; grid-row: 2; }
+  .dpad .down { grid-column: 2; grid-row: 2; } .dpad .right { grid-column: 3; grid-row: 2; }
+  @media (hover: hover) and (pointer: fine) { .dpad { display: none; } }
+  @media (max-width: 640px) {
+    .stats { gap: 5px; }
+    .stat { padding: 6px 7px; }
+    .stat .k { font-size: 9px; letter-spacing: .3px; }
+    .stat .v { font-size: 16px; }
+    .chip { font-size: 10px; padding: 0 5px; }
+    .help { display: none; }
+    .controls { justify-content: center; }
+    .btns { justify-content: center; gap: 6px; }
+    .btns button { padding: 8px 10px; font-size: 14px; }
+    h1 { font-size: 17px; }
+    .sub { display: none; }
+    .lg { display: none; } .sm { display: inline; }
+    .legend { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="brand">
+    <div class="logo">
+      <svg width="20" height="22" viewBox="0 0 20 22" aria-hidden="true">
+        <rect x="1" y="1" width="18" height="20" rx="2" fill="#23272e" stroke="#4a5562"/>
+        <rect x="3" y="4" width="14" height="3" fill="#2f3742"/><rect x="3" y="9" width="14" height="3" fill="#2f3742"/><rect x="3" y="14" width="14" height="3" fill="#2f3742"/>
+        <circle cx="15" cy="5.5" r="1" fill="#3fb950"/><circle cx="15" cy="10.5" r="1" fill="#3fb950"/><circle cx="15" cy="15.5" r="1" fill="#f2b33d"/>
+      </svg>
+    </div>
+    <div>
+      <h1>Rack<span>Pusher</span></h1>
+      <div class="sub">Power up the circuits, then push every rack onto a live bay. Push only, never pull.</div>
+    </div>
+  </div>
+  <div class="hdr-right">
+    <select id="levelSelect" aria-label="Select level"></select>
+    <button id="btnBoard" title="Leaderboard (L)">🏆</button>
+    <button id="btnHelp" title="How to play (H)">?</button>
+  </div>
+</header>
+
+<section class="stats">
+  <div class="stat"><div class="k">Level</div><div class="v" id="statLevel">1</div></div>
+  <div class="stat"><div class="k">Moves</div><div class="v" id="statMoves">0</div></div>
+  <div class="stat"><div class="k">Pushes</div><div class="v" id="statPushes">0</div></div>
+  <div class="stat"><div class="k"><span class="lg">Racks online</span><span class="sm">Racks</span></div><div class="v" id="statOnline">0/0</div></div>
+  <div class="stat"><div class="k">Power</div><div class="circuits" id="statPower"></div></div>
+</section>
+
+<section class="briefing"><div id="briefing"></div></section>
+
+<main>
+  <div id="stage">
+    <canvas id="game"></canvas>
+    <div id="toast"></div>
+    <div id="msg">⚠ Something is stuck in a corner. Undo or restart.</div>
+    <div class="overlay" id="winOverlay">
+      <div class="card">
+        <div style="font-size:34px">✅</div>
+        <h2>All racks online!</h2>
+        <p class="big" id="winStats"></p>
+        <p id="winBest"></p>
+        <div class="score-status" id="scoreStatus"></div>
+        <div class="row">
+          <button id="winRestart">↺ Replay</button>
+          <button id="winBoard">🏆 Leaderboard</button>
+          <button class="primary" id="winNext">Next level →</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</main>
+
+<section class="controls">
+  <div class="btns">
+    <button id="btnUndo" title="Undo (U / Z / Backspace)">↶ Undo</button>
+    <button id="btnRestart" title="Restart level (R)">↺ Restart</button>
+    <button id="btnPrev" title="Previous level (P / PageUp)">◀ Prev</button>
+    <button id="btnNext" title="Next level (N / PageDown)">Next ▶</button>
+  </div>
+  <div class="help">
+    Move: <kbd>←</kbd><kbd>↑</kbd><kbd>→</kbd><kbd>↓</kbd> / <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> · Undo <kbd>U</kbd> · Restart <kbd>R</kbd> · Leaderboard <kbd>L</kbd> · Help <kbd>H</kbd>
+  </div>
+  <div class="dpad" aria-label="Direction pad">
+    <button class="up" data-dir="up" aria-label="Up">▲</button>
+    <button class="left" data-dir="left" aria-label="Left">◀</button>
+    <button class="down" data-dir="down" aria-label="Down">▼</button>
+    <button class="right" data-dir="right" aria-label="Right">▶</button>
+  </div>
+</section>
+
+<div class="overlay" id="helpOverlay">
+  <div class="card help-card">
+    <h2>How to play</h2>
+    <ul class="rules">
+      <li>You are the <b>admin</b>. Walk into a rack or generator to <b>push</b> it. You can never pull, and you can only push one object at a time.</li>
+      <li>Push a <b>generator</b> onto a <b>generator inlet</b> to power that inlet's circuit (<b style="color:var(--cA)">A</b> or <b style="color:var(--cB)">B</b>).</li>
+      <li>A <b>rack bay</b> only works when its circuit has power. Racks on an unpowered bay stay offline.</li>
+      <li><b>Security doors</b> stay locked until their circuit has power. If you push a generator off its inlet, its doors lock again (unless something is standing in the doorway).</li>
+      <li>You win when <b>every rack is on a powered bay</b> and <b>every generator is docked</b>.</li>
+    </ul>
+    <div class="legend" id="legend"></div>
+    <div class="row" style="display:flex;justify-content:center;margin-top:8px"><button class="primary" id="helpClose">Let's go</button></div>
+  </div>
+</div>
+
+<script>
+"use strict";
+/* ============================================================
+   LEVELS  (every level is verified solvable by a solver)
+   #  wall              O  obstacle (cooling unit, boxes, extinguisher)
+   @  admin             $  server rack          G  generator
+   .  rack bay, circuit A          :  rack bay, circuit B
+   a  generator inlet, circuit A   b  generator inlet, circuit B
+   A  security door, circuit A     B  security door, circuit B
+   ============================================================ */
+const LEVELS = /*LEVELS_START*/[
+{ name: "Power On", hint: "The bays are dead. Push the <b>generator</b> onto inlet <b>A</b> to power them, then rack up all three servers.", map: [
+"##########",
+"#        #",
+"#  $ $ $ #",
+"#        #",
+"# G ...  #",
+"#  @   a #",
+"##########"]},
+{ name: "Twin Feeds", hint: "Two circuits. Inlet <b>A</b> powers the blue bays, inlet <b>B</b> the purple ones. Six racks to place.", map: [
+"#############",
+"#     #     #",
+"#  G     G  #",
+"# a $ $ $ b #",
+"#  $$ O $   #",
+"#  ...@:::  #",
+"#           #",
+"#############"]},
+{ name: "Security Door", hint: "The server room is locked. Power circuit <b>A</b> to open the <b>security door</b>, then move all five racks in.", map: [
+"############",
+"#     #  . #",
+"# $ $ #  . #",
+"# $G  A .  #",
+"# $ $ #  . #",
+"#@   a#  . #",
+"############"]},
+{ name: "Cold Aisle", hint: "Eight racks, two circuits. Each generator has to go to its inlet in the far corner, and the aisle is narrow.", map: [
+"###############",
+"#a     #     b#",
+"#  $ $   $ $  #",
+"#  .:.:G.:.:  #",
+"#  $ $ G $ $  #",
+"#      @      #",
+"###############"]},
+{ name: "Chain Reaction", hint: "Door <b>A</b> guards inlet <b>B</b>, and door <b>B</b> guards the server room. Power them in the right order.", map: [
+"##############",
+"#     #      #",
+"# $ G B  ::  #",
+"# $$  #  ::  #",
+"#  b  #  ::  #",
+"###A##########",
+"#     #",
+"# G $ #",
+"# a $ #",
+"#  $ @#",
+"#     #",
+"#######"]},
+{ name: "Data Center", hint: "The second generator is in the locked utility room. Get circuit <b>A</b> running first.", map: [
+"#################",
+"#a   #    #    b#",
+"#  G #  G A     #",
+"#    #    #     #",
+"# $$ #    #######",
+"#  $ ##  ########",
+"# $             #",
+"#   .:.:O.:.:   #",
+"#  $  $   @  $  #",
+"#       $       #",
+"#               #",
+"#################"]},
+{ name: "Hyperscale", hint: "Ten racks. Circuit <b>A</b> unlocks the generator room, circuit <b>B</b> unlocks the north hall.", map: [
+"###################",
+"#a  #   #    ::   #",
+"# G A G #    ::   #",
+"#   #  b#         #",
+"## #########B######",
+"#                 #",
+"#  $ $ $   $ $ $  #",
+"#   .O.     .O.   #",
+"#  $ . $ @ $ . $  #",
+"#                 #",
+"###################"]},
+{ name: "Containment", hint: "Both generators have to be docked, and the second one goes all the way through the server room to inlet <b>B</b>. Plan before you push.", map: [
+"###############",
+"#     #       #",
+"# $ $ A  .. : #",
+"#  G  #  .. : #",
+"# $ $ #  ###A##",
+"#a  G #  #    #",
+"#@ $ $#  #  b #",
+"#     #  #    #",
+"###############"]},
+{ name: "Generator Yard", hint: "The backup generator is out in the yard behind door <b>A</b>. Bring it back to inlet <b>B</b> to unlock the server room.", map: [
+"##############",
+"#      #     #",
+"# $  $ A   G #",
+"# $G $ #     #",
+"# $  $ #######",
+"#  a  b#    ##",
+"#  $ $ B ..:.#",
+"#  @   # :.:.#",
+"##############"]}
+]/*LEVELS_END*/;
+
+/* ============================================================
+   STORAGE (works offline from file://; fails silently if blocked)
+   ============================================================ */
+const store = {
+  get(k, d) { try { const v = localStorage.getItem("rackpusher2." + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem("rackpusher2." + k, JSON.stringify(v)); } catch (e) {} }
+};
+let best = store.get("best", {});
+
+/* ============================================================
+   GAME STATE
+   ============================================================ */
+const DIRS = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
+const CIRCUIT_COLOR = { A: "#39c5f0", B: "#d07cff" };
+let S = null;
+let levelIndex = Math.min(store.get("level", 0), LEVELS.length - 1);
+let anim = null;
+const ANIM_MS = 95;
+
+function loadLevel(i) {
+  levelIndex = (i + LEVELS.length) % LEVELS.length;
+  store.set("level", levelIndex);
+  const map = LEVELS[levelIndex].map;
+  const h = map.length, w = Math.max(...map.map(r => r.length));
+  const tiles = [], bays = new Map(), pads = new Map(), doors = new Map(), racks = new Set(), gens = new Set();
+  let player = null;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const c = map[y][x] || " ", i = y * w + x;
+    tiles[i] = c === "#" ? "wall" : c === "O" ? "obst" : "floor";
+    if (c === ".") bays.set(i, "A");
+    if (c === ":") bays.set(i, "B");
+    if (c === "a") pads.set(i, "A");
+    if (c === "b") pads.set(i, "B");
+    if (c === "A" || c === "B") doors.set(i, c);
+    if (c === "$") racks.add(i);
+    if (c === "G") gens.add(i);
+    if (c === "@") player = i;
+  }
+  // interior = reachable from the admin with all doors open
+  const inside = new Set([player]), stack = [player];
+  while (stack.length) {
+    const c = stack.pop(), x = c % w, y = (c / w) | 0;
+    for (const [dx, dy] of Object.values(DIRS)) {
+      const nx = x + dx, ny = y + dy;
+      if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+      const n = ny * w + nx;
+      if (tiles[n] !== "wall" && !inside.has(n)) { inside.add(n); stack.push(n); }
+    }
+  }
+  for (let i = 0; i < w * h; i++) if (tiles[i] === "floor" && !inside.has(i)) tiles[i] = "void";
+  const wallVisible = new Set();
+  for (let i = 0; i < w * h; i++) if (tiles[i] === "wall") {
+    const x = i % w, y = (i / w) | 0;
+    outer: for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const nx = x + dx, ny = y + dy;
+      if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+      if (inside.has(ny * w + nx)) { wallVisible.add(i); break outer; }
+    }
+  }
+  // door orientation: leaves slide into the walls on either side
+  const doorVertical = new Map();
+  for (const [d] of doors) doorVertical.set(d, tiles[d - 1] === "wall" && tiles[d + 1] === "wall");
+  const circuits = [...new Set([...pads.values(), ...bays.values(), ...doors.values()])].sort();
+  S = { w, h, tiles, bays, pads, doors, doorVertical, circuits, racks, gens, player,
+        start: { racks: new Set(racks), gens: new Set(gens), player },
+        inside, wallVisible, moves: 0, pushes: 0, history: [], facing: "down", won: false, bump: null,
+        lastPower: {} };
+  S.lastPower = poweredMap();
+  anim = null;
+  hideWin();
+  $("toast").classList.remove("show");
+  $("briefing").innerHTML = `<b>${LEVELS[levelIndex].name}:</b> ${LEVELS[levelIndex].hint}`;
+  resize();
+  updateUI();
+}
+
+function restart() {
+  S.racks = new Set(S.start.racks); S.gens = new Set(S.start.gens); S.player = S.start.player;
+  S.moves = 0; S.pushes = 0; S.history = []; S.facing = "down"; S.won = false;
+  S.lastPower = poweredMap();
+  anim = null; hideWin(); $("toast").classList.remove("show"); updateUI();
+}
+
+/* --- power logic --- */
+function poweredMap() {
+  const p = {};
+  for (const g of S.gens) { const c = S.pads.get(g); if (c) p[c] = true; }
+  return p;
+}
+const isPowered = c => { for (const g of S.gens) if (S.pads.get(g) === c) return true; return false; };
+const occupied = i => S.racks.has(i) || S.gens.has(i) || S.player === i;
+const doorOpen = i => isPowered(S.doors.get(i)) || occupied(i);   // a door can't close on something standing in it
+const solid = i => S.tiles[i] === "wall" || S.tiles[i] === "obst" || S.tiles[i] === "void";
+const closedDoor = i => S.doors.has(i) && !doorOpen(i);
+
+function move(dir) {
+  if (S.won) return;
+  finishAnim();
+  const [dx, dy] = DIRS[dir];
+  S.facing = dir;
+  const x = S.player % S.w, y = (S.player / S.w) | 0;
+  const nx = x + dx, ny = y + dy;
+  if (nx < 0 || ny < 0 || nx >= S.w || ny >= S.h) return;
+  const n = ny * S.w + nx;
+  if (solid(n) || closedDoor(n)) { bump(dir); if (closedDoor(n)) toast(`🔒 Security door ${S.doors.get(n)} is locked. Power circuit ${S.doors.get(n)}.`, true); return; }
+  let pushed = null;
+  const kind = S.racks.has(n) ? "rack" : S.gens.has(n) ? "gen" : null;
+  if (kind) {
+    const bx = nx + dx, by = ny + dy, b = by * S.w + bx;
+    if (bx < 0 || by < 0 || bx >= S.w || by >= S.h || solid(b) || S.racks.has(b) || S.gens.has(b) || closedDoor(b)) { bump(dir); return; }
+    // PUSH ONLY: the object moves in the direction the admin walks. There is no pull action.
+    const set = kind === "rack" ? S.racks : S.gens;
+    set.delete(n); set.add(b);
+    pushed = { kind, from: n, to: b };
+    S.pushes++;
+  }
+  S.history.push({ player: S.player, pushed, dir: dir[0] });
+  anim = { p0: S.player, box: pushed, t0: performance.now() };
+  S.player = n;
+  S.moves++;
+  powerChanged();
+  checkWin();
+  updateUI();
+}
+
+function undo() {
+  if (!S.history.length) return;
+  finishAnim();
+  const h = S.history.pop();
+  S.player = h.player;
+  if (h.pushed) { const set = h.pushed.kind === "rack" ? S.racks : S.gens; set.delete(h.pushed.to); set.add(h.pushed.from); S.pushes--; }
+  S.moves--; S.won = false;
+  S.lastPower = poweredMap();
+  hideWin(); updateUI();
+}
+
+function powerChanged() {
+  const now = poweredMap();
+  for (const c of S.circuits) {
+    if (now[c] && !S.lastPower[c]) toast(`⚡ Circuit ${c} online${[...S.doors.values()].includes(c) ? ", security door " + c + " unlocked" : ""}`);
+    if (!now[c] && S.lastPower[c]) toast(`Circuit ${c} lost power`, true);
+  }
+  S.lastPower = now;
+}
+
+let toastTimer = null;
+function toast(text, bad) {
+  const t = $("toast"); t.textContent = text; t.classList.toggle("off", !!bad); t.classList.add("show");
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("show"), 1800);
+}
+
+function bump(dir) { S.bump = { dir, t0: performance.now() }; }
+function finishAnim() { anim = null; }
+
+function rackOnline(i) { const c = S.bays.get(i); return !!c && isPowered(c); }
+function countOnline() { let n = 0; for (const r of S.racks) if (rackOnline(r)) n++; return n; }
+
+function checkWin() {
+  for (const [b] of S.bays) if (!S.racks.has(b)) return;
+  for (const [p] of S.pads) if (!S.gens.has(p)) return;
+  S.won = true;
+  const prev = best[levelIndex];
+  const isBest = !prev || S.moves < prev.moves || (S.moves === prev.moves && S.pushes < prev.pushes);
+  if (isBest) { best[levelIndex] = { moves: S.moves, pushes: S.pushes }; store.set("best", best); }
+  setTimeout(() => showWin(isBest, prev), 300);
+}
+
+/* an object in a corner that isn't on its own target can never be moved again */
+function stuckObjects() {
+  const stuck = new Set();
+  const check = (i, okHere) => {
+    if (okHere) return;
+    const up = solid(i - S.w), down = solid(i + S.w), left = solid(i - 1), right = solid(i + 1);
+    if ((up || down) && (left || right)) stuck.add(i);
+  };
+  for (const r of S.racks) check(r, S.bays.has(r));
+  for (const g of S.gens) check(g, S.pads.has(g));
+  return stuck;
+}
+
+/* ============================================================
+   UI
+   ============================================================ */
+function $(id) { return document.getElementById(id); }
+const levelSelect = $("levelSelect");
+
+function buildSelect() {
+  levelSelect.innerHTML = "";
+  LEVELS.forEach((l, i) => {
+    const o = document.createElement("option");
+    o.value = i;
+    o.textContent = `${best[i] ? "✓ " : ""}Level ${i + 1}: ${l.name} (${(l.map.join("").match(/\$/g) || []).length} racks)`;
+    levelSelect.appendChild(o);
+  });
+  levelSelect.value = levelIndex;
+}
+
+function updateUI() {
+  $("statLevel").innerHTML = `${levelIndex + 1}<small> / ${LEVELS.length}</small>`;
+  $("statMoves").textContent = S.moves;
+  $("statPushes").textContent = S.pushes;
+  const on = countOnline(), total = S.bays.size;
+  $("statOnline").textContent = `${on}/${total}`;
+  $("statOnline").classList.toggle("done", on === total);
+  $("statPower").innerHTML = S.circuits.map(c => `<span class="chip ${c} ${isPowered(c) ? "on" : ""}">${isPowered(c) ? "⚡" : "○"} ${c}</span>`).join("");
+  $("btnUndo").disabled = !S.history.length;
+  $("msg").classList.toggle("show", !S.won && stuckObjects().size > 0);
+  buildSelect();
+}
+
+function showWin(isBest, prev) {
+  if (!S.won) return;
+  $("winStats").textContent = `${S.moves} moves · ${S.pushes} pushes`;
+  const b = best[levelIndex];
+  $("winBest").innerHTML = isBest
+    ? `<span class="badge">${prev ? "New personal best!" : "Level cleared!"}</span>`
+    : `Personal best: ${b.moves} moves · ${b.pushes} pushes`;
+  $("winNext").textContent = levelIndex === LEVELS.length - 1 ? "Back to level 1 →" : "Next level →";
+  $("winOverlay").classList.add("show");
+  $("winNext").focus();
+  submitToHub();
+}
+function hideWin() { $("winOverlay").classList.remove("show"); }
+function showHelp() { $("helpOverlay").classList.add("show"); }
+function hideHelp() { $("helpOverlay").classList.remove("show"); store.set("seenHelp", true); }
+
+$("btnUndo").onclick = () => { undo(); blurBtn(); };
+$("btnRestart").onclick = () => { restart(); blurBtn(); };
+$("btnPrev").onclick = () => { loadLevel(levelIndex - 1); blurBtn(); };
+$("btnNext").onclick = () => { loadLevel(levelIndex + 1); blurBtn(); };
+$("btnHelp").onclick = () => { showHelp(); blurBtn(); };
+$("helpClose").onclick = () => { hideHelp(); blurBtn(); };
+$("helpOverlay").addEventListener("click", e => { if (e.target.id === "helpOverlay") hideHelp(); });
+$("winRestart").onclick = () => { restart(); blurBtn(); };
+$("winNext").onclick = () => { loadLevel(levelIndex + 1); blurBtn(); };
+levelSelect.onchange = () => { loadLevel(+levelSelect.value); levelSelect.blur(); };
+function blurBtn() { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); }
+
+document.querySelectorAll(".dpad button").forEach(b => {
+  let rpt = null;
+  const start = e => { e.preventDefault(); move(b.dataset.dir); clearInterval(rpt); rpt = setInterval(() => move(b.dataset.dir), 180); };
+  const stop = () => { clearInterval(rpt); rpt = null; };
+  b.addEventListener("pointerdown", start);
+  ["pointerup", "pointerleave", "pointercancel"].forEach(ev => b.addEventListener(ev, stop));
+});
+
+document.addEventListener("keydown", e => {
+  if (e.target === levelSelect) return;
+  if (e.target.tagName === "INPUT") return;
+  const k = e.key.toLowerCase();
+  if ($("helpOverlay").classList.contains("show")) { if (k === "escape" || k === "enter" || k === " " || k === "h") { e.preventDefault(); hideHelp(); } return; }
+  const map = { arrowup: "up", w: "up", arrowdown: "down", s: "down",
+                arrowleft: "left", a: "left", arrowright: "right", d: "right" };
+  if (S.won && (k === "enter" || k === " ")) { e.preventDefault(); loadLevel(levelIndex + 1); return; }
+  if (map[k]) { e.preventDefault(); move(map[k]); }
+  else if (k === "u" || k === "z" || k === "backspace") { e.preventDefault(); undo(); }
+  else if (k === "r") { e.preventDefault(); restart(); }
+  else if (k === "n" || k === "pagedown") { e.preventDefault(); loadLevel(levelIndex + 1); }
+  else if (k === "p" || k === "pageup") { e.preventDefault(); loadLevel(levelIndex - 1); }
+  else if (k === "h" || k === "?") { e.preventDefault(); showHelp(); }
+  else if (k === "l" && hub) { e.preventDefault(); showBoard(); }
+});
+
+(() => {
+  const stage = $("stage"); let sx = 0, sy = 0, tracking = false;
+  stage.addEventListener("pointerdown", e => { if (e.target.closest(".overlay")) return; tracking = true; sx = e.clientX; sy = e.clientY; });
+  stage.addEventListener("pointermove", e => {
+    if (!tracking) return;
+    const dx = e.clientX - sx, dy = e.clientY - sy, th = Math.max(24, tile * 0.6);
+    if (Math.abs(dx) < th && Math.abs(dy) < th) return;
+    move(Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? "right" : "left") : (dy > 0 ? "down" : "up"));
+    sx = e.clientX; sy = e.clientY;
+  });
+  ["pointerup", "pointercancel", "pointerleave"].forEach(ev => stage.addEventListener(ev, () => tracking = false));
+})();
+
+/* ============================================================
+   RENDERING (pure canvas – no external images)
+   ============================================================ */
+const canvas = $("game");
+let ctx = canvas.getContext("2d");
+let tile = 48, dpr = 1;
+
+function resize() {
+  if (!S) return;
+  const stage = $("stage");
+  const availW = stage.clientWidth - 24, availH = Math.max(stage.clientHeight, 280) - 24;
+  tile = Math.floor(Math.min(availW / S.w, availH / S.h, 72));
+  tile = Math.max(tile, 16);
+  dpr = window.devicePixelRatio || 1;
+  canvas.style.width = S.w * tile + "px";
+  canvas.style.height = S.h * tile + "px";
+  canvas.width = Math.round(S.w * tile * dpr);
+  canvas.height = Math.round(S.h * tile * dpr);
+}
+window.addEventListener("resize", resize);
+
+function rr(x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+}
+function hexA(hex, a) { const n = parseInt(hex.slice(1), 16); return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`; }
+function label(text, x, y, size, color) {
+  ctx.fillStyle = color; ctx.font = `800 ${Math.round(size)}px "Segoe UI", system-ui, sans-serif`;
+  ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(text, x, y);
+}
+function bolt(cx, cy, s, color) {
+  ctx.fillStyle = color; ctx.beginPath();
+  ctx.moveTo(cx + s * 0.15, cy - s); ctx.lineTo(cx - s * 0.55, cy + s * 0.1); ctx.lineTo(cx - s * 0.02, cy + s * 0.1);
+  ctx.lineTo(cx - s * 0.2, cy + s); ctx.lineTo(cx + s * 0.55, cy - s * 0.15); ctx.lineTo(cx + s * 0.05, cy - s * 0.15);
+  ctx.closePath(); ctx.fill();
+}
+
+function drawFloor(px, py, t) {
+  ctx.fillStyle = "#262c34"; ctx.fillRect(px, py, t, t);
+  ctx.fillStyle = "#2c333c"; ctx.fillRect(px + 1, py + 1, t - 2, t - 2);
+  ctx.fillStyle = "#222830";
+  const n = 4, step = t / (n + 1), r = Math.max(1, t * 0.025);
+  for (let i = 1; i <= n; i++) for (let j = 1; j <= n; j++) { ctx.beginPath(); ctx.arc(px + i * step, py + j * step, r, 0, Math.PI * 2); ctx.fill(); }
+}
+
+function drawWall(px, py, t, i) {
+  ctx.fillStyle = "#3a414b"; ctx.fillRect(px, py, t, t);
+  ctx.fillStyle = "#454d58";
+  const hh = t / 2, off = ((i * 7) % 2) ? 1 : 0;
+  ctx.fillRect(px + 1, py + 1, t - 2, hh - 2);
+  ctx.fillRect(px + 1, py + hh + 1, t - 2, hh - 2);
+  ctx.strokeStyle = "#323840"; ctx.lineWidth = Math.max(1, t * 0.03);
+  const a = px + t / 2 + (off ? -t / 4 : t / 4), b = px + t / 2 + (off ? t / 4 : -t / 4);
+  ctx.beginPath(); ctx.moveTo(a, py); ctx.lineTo(a, py + hh); ctx.moveTo(b, py + hh); ctx.lineTo(b, py + t); ctx.stroke();
+  ctx.fillStyle = "rgba(255,255,255,.05)"; ctx.fillRect(px, py, t, t * 0.08);
+}
+
+/* rack bay: dashed outline in circuit colour; bright + bolt when powered */
+function drawBay(px, py, t, circuit, powered, now) {
+  const m = t * 0.1, col = CIRCUIT_COLOR[circuit];
+  ctx.save();
+  ctx.fillStyle = powered ? hexA(col, 0.16) : "rgba(255,255,255,.03)";
+  rr(px + m, py + m, t - 2 * m, t - 2 * m, t * 0.08); ctx.fill();
+  ctx.setLineDash([t * 0.09, t * 0.06]);
+  ctx.lineDashOffset = powered ? -(now / 50) % (t * 0.3) : 0;
+  ctx.strokeStyle = powered ? col : hexA(col, 0.35);
+  ctx.lineWidth = Math.max(1.5, t * 0.04);
+  rr(px + m, py + m, t - 2 * m, t - 2 * m, t * 0.08); ctx.stroke();
+  ctx.setLineDash([]);
+  if (powered) { ctx.shadowColor = col; ctx.shadowBlur = t * 0.2; }
+  bolt(px + t / 2, py + t / 2, t * 0.2, powered ? col : hexA(col, 0.3));
+  ctx.shadowBlur = 0;
+  label(circuit, px + t - m - t * 0.13, py + m + t * 0.14, t * 0.14, powered ? col : hexA(col, 0.45));
+  ctx.restore();
+}
+
+/* generator inlet: industrial floor socket in circuit colour */
+function drawPad(px, py, t, circuit, docked, now) {
+  const m = t * 0.08, col = CIRCUIT_COLOR[circuit];
+  ctx.save();
+  ctx.fillStyle = "#1d2228"; rr(px + m, py + m, t - 2 * m, t - 2 * m, t * 0.1); ctx.fill();
+  // hazard corners
+  ctx.strokeStyle = docked ? col : hexA(col, 0.7); ctx.lineWidth = Math.max(2, t * 0.06);
+  rr(px + m, py + m, t - 2 * m, t - 2 * m, t * 0.1); ctx.stroke();
+  const cx = px + t / 2, cy = py + t / 2, r = t * 0.22;
+  ctx.fillStyle = "#3a424c"; ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = "#14181d";
+  ctx.fillRect(cx - r * 0.45, cy - r * 0.45, r * 0.22, r * 0.75);
+  ctx.fillRect(cx + r * 0.23, cy - r * 0.45, r * 0.22, r * 0.75);
+  ctx.beginPath(); ctx.arc(cx, cy + r * 0.55, r * 0.14, 0, Math.PI * 2); ctx.fill();
+  const pulse = 0.5 + 0.5 * Math.sin(now / 400);
+  label(circuit, px + m + t * 0.13, py + m + t * 0.13, t * 0.17, docked ? col : hexA(col, 0.55 + 0.45 * pulse));
+  ctx.restore();
+}
+
+/* security door: closed = steel shutter with circuit stripe; open = leaves retracted */
+function drawDoor(px, py, t, circuit, open, vertical, now, jammed) {
+  const col = CIRCUIT_COLOR[circuit];
+  ctx.save();
+  if (open) {
+    drawFloor(px, py, t);
+    ctx.fillStyle = "#59636e";
+    if (vertical) { ctx.fillRect(px, py, t * 0.12, t); ctx.fillRect(px + t * 0.88, py, t * 0.12, t); }
+    else { ctx.fillRect(px, py, t, t * 0.12); ctx.fillRect(px, py + t * 0.88, t, t * 0.12); }
+    ctx.fillStyle = hexA(col, 0.6);
+    if (vertical) { ctx.fillRect(px + t * 0.12, py + t * 0.1, t * 0.03, t * 0.8); ctx.fillRect(px + t * 0.85, py + t * 0.1, t * 0.03, t * 0.8); }
+    else { ctx.fillRect(px + t * 0.1, py + t * 0.12, t * 0.8, t * 0.03); ctx.fillRect(px + t * 0.1, py + t * 0.85, t * 0.8, t * 0.03); }
+    const ledCol = jammed ? (Math.sin(now / 120) > 0 ? "#f85149" : "#5a1d1a") : "#3fb950";
+    ctx.fillStyle = ledCol; ctx.shadowColor = ledCol; ctx.shadowBlur = t * 0.15;
+    ctx.beginPath(); ctx.arc(vertical ? px + t * 0.06 : px + t * 0.08, vertical ? py + t * 0.08 : py + t * 0.06, Math.max(1.5, t * 0.035), 0, Math.PI * 2); ctx.fill();
+  } else {
+    const g = vertical ? ctx.createLinearGradient(px, py, px + t, py) : ctx.createLinearGradient(px, py, px, py + t);
+    g.addColorStop(0, "#4a535e"); g.addColorStop(0.5, "#6b7682"); g.addColorStop(1, "#4a535e");
+    ctx.fillStyle = g; ctx.fillRect(px, py, t, t);
+    ctx.strokeStyle = "#3a414b"; ctx.lineWidth = Math.max(1, t * 0.02);
+    for (let k = 1; k < 5; k++) {
+      ctx.beginPath();
+      if (vertical) { ctx.moveTo(px, py + k * t / 5); ctx.lineTo(px + t, py + k * t / 5); }
+      else { ctx.moveTo(px + k * t / 5, py); ctx.lineTo(px + k * t / 5, py + t); }
+      ctx.stroke();
+    }
+    ctx.fillStyle = col;
+    if (vertical) ctx.fillRect(px, py + t * 0.42, t, t * 0.16); else ctx.fillRect(px + t * 0.42, py, t * 0.16, t);
+    // lock badge
+    ctx.fillStyle = "#14181d"; rr(px + t * 0.3, py + t * 0.3, t * 0.4, t * 0.4, t * 0.08); ctx.fill();
+    ctx.strokeStyle = col; ctx.lineWidth = Math.max(1, t * 0.03); rr(px + t * 0.3, py + t * 0.3, t * 0.4, t * 0.4, t * 0.08); ctx.stroke();
+    label(circuit, px + t / 2, py + t * 0.52, t * 0.24, col);
+    const blink = Math.sin(now / 300) > 0;
+    ctx.fillStyle = blink ? "#f85149" : "#7a2420";
+    ctx.beginPath(); ctx.arc(px + t * 0.62, py + t * 0.36, Math.max(1.2, t * 0.03), 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawObstacle(px, py, t, i) {
+  const kind = (i * 7 + ((i / 3) | 0)) % 3, m = t * 0.08;
+  ctx.save();
+  ctx.fillStyle = "rgba(0,0,0,.35)"; rr(px + m + t * 0.04, py + m + t * 0.06, t - 2 * m, t - 2 * m, t * 0.08); ctx.fill();
+  if (kind === 0) {
+    ctx.fillStyle = "#c9d1d9"; rr(px + m, py + m, t - 2 * m, t - 2 * m, t * 0.08); ctx.fill();
+    ctx.fillStyle = "#9aa4af"; ctx.fillRect(px + m, py + t - m - t * 0.14, t - 2 * m, t * 0.14);
+    const cx = px + t / 2, cy = py + t * 0.45, r = t * 0.26;
+    ctx.fillStyle = "#56606b"; ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#8fd3ff";
+    const rot = performance.now() / 300;
+    for (let k = 0; k < 4; k++) { const a = rot + k * Math.PI / 2;
+      ctx.beginPath(); ctx.ellipse(cx + Math.cos(a) * r * 0.45, cy + Math.sin(a) * r * 0.45, r * 0.45, r * 0.18, a, 0, Math.PI * 2); ctx.fill(); }
+    ctx.fillStyle = "#56606b"; ctx.beginPath(); ctx.arc(cx, cy, r * 0.18, 0, Math.PI * 2); ctx.fill();
+  } else if (kind === 1) {
+    ctx.fillStyle = "#b07a45"; rr(px + m, py + m + t * 0.08, t - 2 * m, t - 2 * m - t * 0.08, t * 0.05); ctx.fill();
+    ctx.fillStyle = "#c48b52"; rr(px + m + t * 0.1, py + m, t * 0.5, t * 0.4, t * 0.04); ctx.fill();
+    ctx.fillStyle = "#e3c48f"; ctx.fillRect(px + t / 2 - t * 0.04, py + m + t * 0.08, t * 0.08, t - 2 * m - t * 0.08);
+    ctx.fillRect(px + m + t * 0.32, py + m, t * 0.06, t * 0.4);
+  } else {
+    ctx.beginPath(); rr(px + m, py + m, t - 2 * m, t - 2 * m, t * 0.08); ctx.save(); ctx.clip();
+    ctx.fillStyle = "#f2c230"; ctx.fillRect(px, py, t, t);
+    ctx.fillStyle = "#1c1c1c";
+    for (let k = -t; k < t * 2; k += t * 0.22) { ctx.beginPath(); ctx.moveTo(px + k, py); ctx.lineTo(px + k + t * 0.11, py); ctx.lineTo(px + k + t * 0.11 - t, py + t); ctx.lineTo(px + k - t, py + t); ctx.fill(); }
+    ctx.restore();
+    ctx.fillStyle = "#2b2f36"; rr(px + t * 0.25, py + t * 0.18, t * 0.5, t * 0.64, t * 0.06); ctx.fill();
+    ctx.fillStyle = "#d93a2f"; rr(px + t * 0.38, py + t * 0.3, t * 0.24, t * 0.46, t * 0.1); ctx.fill();
+    ctx.fillStyle = "#111"; ctx.fillRect(px + t * 0.44, py + t * 0.24, t * 0.12, t * 0.08);
+  }
+  ctx.restore();
+}
+
+/* state: "idle" (not on a bay), "nopower" (on an unpowered bay), "online" */
+function drawRack(px, py, t, state, stuck, now, idx, circuit) {
+  const m = t * 0.1, online = state === "online", nopower = state === "nopower";
+  ctx.save();
+  ctx.fillStyle = "rgba(0,0,0,.4)"; rr(px + m + t * 0.04, py + m + t * 0.07, t - 2 * m, t - 2 * m, t * 0.07); ctx.fill();
+  ctx.fillStyle = "#14171c"; rr(px + m, py + m, t - 2 * m, t - 2 * m, t * 0.07); ctx.fill();
+  ctx.strokeStyle = stuck ? `rgba(248,81,73,${0.55 + 0.45 * Math.sin(now / 150)})`
+                  : online ? CIRCUIT_COLOR[circuit] : nopower ? "#f2b33d" : "#4a5562";
+  ctx.lineWidth = Math.max(1.5, t * (stuck || online ? 0.05 : 0.035));
+  rr(px + m, py + m, t - 2 * m, t - 2 * m, t * 0.07); ctx.stroke();
+  const ix = px + m + t * 0.08, iw = t - 2 * m - t * 0.16;
+  const units = 4, top = py + m + t * 0.08, uh = (t - 2 * m - t * 0.16) / units;
+  for (let u = 0; u < units; u++) {
+    const uy = top + u * uh;
+    ctx.fillStyle = u % 2 ? "#262c35" : "#2c333d"; ctx.fillRect(ix, uy + uh * 0.1, iw, uh * 0.8);
+    ctx.fillStyle = "#1a1e24";
+    for (let s = 0; s < 4; s++) ctx.fillRect(ix + iw * 0.08 + s * iw * 0.1, uy + uh * 0.3, iw * 0.05, uh * 0.4);
+    const lr = Math.max(1, uh * 0.14);
+    for (let l = 0; l < 2; l++) {
+      let col;
+      if (online) {
+        const blink = Math.sin(now / (110 + 37 * ((u + l + idx) % 5)) + u * 1.7 + l + idx) > -0.2;
+        col = l === 0 ? "#3fb950" : (blink ? "#7ee787" : "#1f6f2c");
+      } else if (nopower) {
+        col = Math.sin(now / 350 + idx) > 0 ? "#f2b33d" : "#5a4212";
+      } else col = l === 0 ? "#4a3510" : "#2e2410";
+      const lx = ix + iw * (0.72 + l * 0.14), ly = uy + uh / 2;
+      if (online) { ctx.shadowColor = "#3fb950"; ctx.shadowBlur = t * 0.12; }
+      ctx.fillStyle = col; ctx.beginPath(); ctx.arc(lx, ly, lr, 0, Math.PI * 2); ctx.fill();
+      ctx.shadowBlur = 0;
+    }
+  }
+  if (!online) { ctx.fillStyle = "#f85149"; ctx.beginPath(); ctx.arc(px + m + t * 0.1, py + m + t * 0.06, Math.max(1, t * 0.03), 0, Math.PI * 2); ctx.fill(); }
+  ctx.restore();
+}
+
+/* diesel generator: yellow housing, radiator grille, control panel; runs when docked */
+function drawGenerator(px, py, t, docked, stuck, now, circuit) {
+  const m = t * 0.08;
+  ctx.save();
+  if (docked) { const j = Math.sin(now / 25) * t * 0.012; px += j; py -= j * 0.5; }
+  ctx.fillStyle = "rgba(0,0,0,.45)"; rr(px + m + t * 0.04, py + m + t * 0.07, t - 2 * m, t - 2 * m, t * 0.1); ctx.fill();
+  // housing
+  ctx.fillStyle = "#e0a526"; rr(px + m, py + m, t - 2 * m, t - 2 * m, t * 0.1); ctx.fill();
+  ctx.fillStyle = "#c48a16"; rr(px + m, py + t * 0.62, t - 2 * m, t * 0.3, t * 0.08); ctx.fill();
+  if (stuck) { ctx.strokeStyle = `rgba(248,81,73,${0.55 + 0.45 * Math.sin(now / 150)})`; ctx.lineWidth = Math.max(2, t * 0.06); rr(px + m, py + m, t - 2 * m, t - 2 * m, t * 0.1); ctx.stroke(); }
+  // radiator grille
+  ctx.fillStyle = "#3b3220"; rr(px + t * 0.18, py + t * 0.17, t * 0.4, t * 0.38, t * 0.04); ctx.fill();
+  ctx.strokeStyle = "#7a6232"; ctx.lineWidth = Math.max(1, t * 0.02);
+  for (let k = 1; k < 6; k++) { const yy = py + t * 0.17 + k * t * 0.38 / 6; ctx.beginPath(); ctx.moveTo(px + t * 0.2, yy); ctx.lineTo(px + t * 0.56, yy); ctx.stroke(); }
+  // control panel
+  ctx.fillStyle = "#23272e"; rr(px + t * 0.63, py + t * 0.17, t * 0.2, t * 0.3, t * 0.03); ctx.fill();
+  const led = docked ? "#3fb950" : "#f85149";
+  ctx.fillStyle = led; if (docked) { ctx.shadowColor = led; ctx.shadowBlur = t * 0.15; }
+  ctx.beginPath(); ctx.arc(px + t * 0.73, py + t * 0.25, Math.max(1.2, t * 0.035), 0, Math.PI * 2); ctx.fill(); ctx.shadowBlur = 0;
+  ctx.fillStyle = docked ? "#1f6f2c" : "#444"; ctx.fillRect(px + t * 0.66, py + t * 0.33, t * 0.14, t * 0.08);
+  // "GEN" plate / circuit tag
+  ctx.fillStyle = "#1c1c1c"; rr(px + t * 0.22, py + t * 0.66, t * 0.56, t * 0.18, t * 0.04); ctx.fill();
+  label(docked ? "⚡" + circuit : "GEN", px + t / 2, py + t * 0.755, t * 0.13, docked ? CIRCUIT_COLOR[circuit] : "#e0a526");
+  // exhaust puffs
+  if (docked) {
+    for (let k = 0; k < 3; k++) {
+      const ph = ((now / 900) + k / 3) % 1;
+      ctx.fillStyle = `rgba(180,190,200,${0.35 * (1 - ph)})`;
+      ctx.beginPath(); ctx.arc(px + t * 0.8 + ph * t * 0.08, py + t * 0.1 - ph * t * 0.25, t * (0.04 + ph * 0.06), 0, Math.PI * 2); ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+
+function drawAdmin(px, py, t, facing, now, walking) {
+  const cx = px + t / 2, base = py + t * 0.9;
+  const bob = walking ? Math.sin(now / 45) * t * 0.025 : Math.sin(now / 500) * t * 0.012;
+  ctx.save();
+  ctx.fillStyle = "rgba(0,0,0,.35)"; ctx.beginPath(); ctx.ellipse(cx, base, t * 0.24, t * 0.07, 0, 0, Math.PI * 2); ctx.fill();
+  const dirX = facing === "left" ? -1 : facing === "right" ? 1 : 0;
+  ctx.fillStyle = "#2b3a55";
+  const step = walking ? Math.sin(now / 45) * t * 0.04 : 0;
+  ctx.fillRect(cx - t * 0.11, base - t * 0.2 + step, t * 0.08, t * 0.18);
+  ctx.fillRect(cx + t * 0.03, base - t * 0.2 - step, t * 0.08, t * 0.18);
+  ctx.fillStyle = "#1f6feb"; rr(cx - t * 0.18, base - t * 0.47 + bob, t * 0.36, t * 0.3, t * 0.08); ctx.fill();
+  ctx.fillStyle = "#1a5fd0";
+  if (dirX) ctx.fillRect(cx + dirX * t * 0.12 - (dirX < 0 ? t * 0.16 : 0), base - t * 0.38 + bob, t * 0.16, t * 0.07);
+  else { ctx.fillRect(cx - t * 0.23, base - t * 0.44 + bob, t * 0.07, t * 0.2); ctx.fillRect(cx + t * 0.16, base - t * 0.44 + bob, t * 0.07, t * 0.2); }
+  if (facing !== "up") {
+    ctx.strokeStyle = "#f2b33d"; ctx.lineWidth = Math.max(1, t * 0.02);
+    ctx.beginPath(); ctx.moveTo(cx - t * 0.07 + dirX * t * 0.04, base - t * 0.46 + bob);
+    ctx.lineTo(cx + dirX * t * 0.05, base - t * 0.3 + bob); ctx.lineTo(cx + t * 0.07 + dirX * t * 0.04, base - t * 0.46 + bob); ctx.stroke();
+    ctx.fillStyle = "#fff"; ctx.fillRect(cx - t * 0.045 + dirX * t * 0.05, base - t * 0.3 + bob, t * 0.09, t * 0.1);
+    ctx.fillStyle = "#1f6feb"; ctx.fillRect(cx - t * 0.045 + dirX * t * 0.05, base - t * 0.3 + bob, t * 0.09, t * 0.025);
+  }
+  const hy = base - t * 0.62 + bob;
+  ctx.fillStyle = "#f1c7a1"; ctx.beginPath(); ctx.arc(cx, hy, t * 0.16, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = "#3b2a20"; ctx.beginPath();
+  if (facing === "up") ctx.arc(cx, hy, t * 0.165, 0, Math.PI * 2); else ctx.arc(cx, hy - t * 0.03, t * 0.165, Math.PI * 1.05, Math.PI * 1.95);
+  ctx.fill();
+  if (facing !== "up") {
+    ctx.strokeStyle = "#111"; ctx.lineWidth = Math.max(1, t * 0.025);
+    ctx.beginPath(); ctx.arc(cx, hy, t * 0.18, Math.PI * 1.1, Math.PI * 1.9); ctx.stroke();
+    ctx.fillStyle = "#111";
+    if (dirX <= 0) ctx.fillRect(cx + t * 0.14, hy - t * 0.04, t * 0.05, t * 0.09);
+    if (dirX >= 0) ctx.fillRect(cx - t * 0.19, hy - t * 0.04, t * 0.05, t * 0.09);
+    const ex = dirX * t * 0.05;
+    ctx.strokeStyle = "#222"; ctx.lineWidth = Math.max(1, t * 0.018);
+    ctx.strokeRect(cx - t * 0.1 + ex, hy - t * 0.02, t * 0.08, t * 0.06);
+    ctx.strokeRect(cx + t * 0.02 + ex, hy - t * 0.02, t * 0.08, t * 0.06);
+    ctx.beginPath(); ctx.moveTo(cx - t * 0.02 + ex, hy + t * 0.005); ctx.lineTo(cx + t * 0.02 + ex, hy + t * 0.005); ctx.stroke();
+    ctx.fillStyle = "#222";
+    if ((now % 3200) >= 120) { ctx.fillRect(cx - t * 0.07 + ex, hy, t * 0.025, t * 0.025); ctx.fillRect(cx + t * 0.05 + ex, hy, t * 0.025, t * 0.025); }
+    ctx.beginPath(); ctx.arc(cx + ex, hy + t * 0.07, t * 0.03, 0.15 * Math.PI, 0.85 * Math.PI); ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function lerp(a, b, k) { return a + (b - a) * k; }
+function ease(k) { return 1 - Math.pow(1 - k, 3); }
+
+function render(now) {
+  if (!S) { requestAnimationFrame(render); return; }
+  const t = tile;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, S.w * t, S.h * t);
+  let k = 1;
+  if (anim) { k = Math.min(1, (now - anim.t0) / ANIM_MS); if (k >= 1) anim = null; }
+  const e = ease(k);
+  let shakeX = 0, shakeY = 0;
+  if (S.bump) {
+    const bk = (now - S.bump.t0) / 140;
+    if (bk >= 1) S.bump = null;
+    else { const [dx, dy] = DIRS[S.bump.dir]; const s = Math.sin(bk * Math.PI) * t * 0.08; shakeX = dx * s; shakeY = dy * s; }
+  }
+  const P = poweredMap();
+  const XY = i => [(i % S.w) * t, ((i / S.w) | 0) * t];
+
+  for (let i = 0; i < S.w * S.h; i++) {
+    const [x, y] = XY(i), tl = S.tiles[i];
+    if ((tl === "floor" || tl === "obst") && !S.doors.has(i)) drawFloor(x, y, t);
+    if (tl === "wall" && S.wallVisible.has(i)) drawWall(x, y, t, i);
+  }
+  for (const [i, c] of S.bays) drawBay(...XY(i), t, c, !!P[c], now);
+  for (const [i, c] of S.pads) drawPad(...XY(i), t, c, S.gens.has(i), now);
+  for (const [i, c] of S.doors) { const open = doorOpen(i); drawDoor(...XY(i), t, c, open, S.doorVertical.get(i), now, open && !P[c]); }
+  for (let i = 0; i < S.w * S.h; i++) if (S.tiles[i] === "obst") drawObstacle(...XY(i), t, i);
+
+  const stuck = S.won ? new Set() : stuckObjects();
+  const moving = anim && anim.box;
+  const objs = [];
+  let idx = 0;
+  const posOf = i => {
+    let x = i % S.w, y = (i / S.w) | 0;
+    if (moving && anim.box.to === i) { x = lerp(anim.box.from % S.w, x, e); y = lerp((anim.box.from / S.w) | 0, y, e); }
+    return [x, y];
+  };
+  for (const r of S.racks) {
+    const [x, y] = posOf(r), arriving = moving && anim.box.to === r && k < 1;
+    const c = S.bays.get(r);
+    const state = !c || arriving ? "idle" : P[c] ? "online" : "nopower";
+    const id = idx++;
+    objs.push({ y, draw: () => drawRack(x * t, y * t, t, state, stuck.has(r), now, id, c) });
+  }
+  for (const g of S.gens) {
+    const [x, y] = posOf(g), arriving = moving && anim.box.to === g && k < 1;
+    const c = S.pads.get(g);
+    objs.push({ y, draw: () => drawGenerator(x * t, y * t, t, !!c && !arriving, stuck.has(g), now, c) });
+  }
+  let px = S.player % S.w, py = (S.player / S.w) | 0;
+  if (anim) { px = lerp(anim.p0 % S.w, px, e); py = lerp((anim.p0 / S.w) | 0, py, e); }
+  objs.push({ y: py + 0.01, draw: () => drawAdmin(px * t + shakeX, py * t + shakeY, t, S.facing, now, !!anim) });
+  objs.sort((a, b) => a.y - b.y).forEach(o => o.draw());
+  requestAnimationFrame(render);
+}
+
+/* legend in the help dialog, drawn with the same renderers */
+function buildLegend() {
+  const items = [
+    ["admin", "You, the admin"],
+    ["rack", "Server rack (push it onto a bay)"],
+    ["gen", "Generator (push it onto an inlet)"],
+    ["padA", "Generator inlet: powers circuit A"],
+    ["bayA", "Rack bay on circuit A (needs power)"],
+    ["bayB", "Rack bay on circuit B"],
+    ["online", "Rack online (powered bay)"],
+    ["nopower", "Rack on a bay without power"],
+    ["doorA", "Security door A (locked without power)"],
+    ["obst", "Obstacle: cooling unit, boxes, extinguisher"],
+  ];
+  const L = $("legend"), size = 40, saved = ctx;
+  for (const [kind, text] of items) {
+    const d = document.createElement("div"), c = document.createElement("canvas");
+    const r = window.devicePixelRatio || 1;
+    c.width = size * r; c.height = size * r; c.style.width = c.style.height = size + "px";
+    ctx = c.getContext("2d"); ctx.setTransform(r, 0, 0, r, 0, 0);
+    const now = 1000;
+    drawFloor(0, 0, size);
+    if (kind === "admin") drawAdmin(0, 0, size, "down", now, false);
+    if (kind === "rack") drawRack(0, 0, size, "idle", false, now, 0);
+    if (kind === "gen") drawGenerator(0, 0, size, false, false, now);
+    if (kind === "padA") drawPad(0, 0, size, "A", false, now);
+    if (kind === "bayA") drawBay(0, 0, size, "A", true, now);
+    if (kind === "bayB") drawBay(0, 0, size, "B", false, now);
+    if (kind === "online") { drawBay(0, 0, size, "A", true, now); drawRack(0, 0, size, "online", false, now, 1, "A"); }
+    if (kind === "nopower") { drawBay(0, 0, size, "B", false, now); drawRack(0, 0, size, "nopower", false, 1200, 0, "B"); }
+    if (kind === "doorA") drawDoor(0, 0, size, "A", false, true, now, false);
+    if (kind === "obst") drawObstacle(0, 0, size, 0);
+    d.appendChild(c); d.appendChild(document.createTextNode(text)); L.appendChild(d);
+  }
+  ctx = saved;
+}
+
+/* ============================================================
+   GAME HUB INTEGRATION (optional)
+   The hub's hub.js provides name prompt, score submission and the
+   leaderboard. Each level is its own board, identified by a hash of
+   its map. The server replays the move sequence (verify.js), so only
+   scores that were really played are accepted.
+   ============================================================ */
+const hub = window.GameHub || null;
+
+/* FNV-1a 32 bit over the level map – identical to verify.js on the server */
+function levelHash(i) {
+  const s = LEVELS[i].map.join("\n");
+  let h = 0x811c9dc5;
+  for (let k = 0; k < s.length; k++) { h ^= s.charCodeAt(k); h = Math.imul(h, 0x01000193) >>> 0; }
+  return h.toString(16).padStart(8, "0");
+}
+/* the replayable solution: u/d/l/r = walk, uppercase = push */
+function solutionString() { return S.history.map(h => h.pushed ? h.dir.toUpperCase() : h.dir).join(""); }
+
+function setScoreStatus(text, cls) {
+  const el = $("scoreStatus"); el.textContent = text; el.className = "score-status" + (cls ? " " + cls : "");
+}
+async function submitToHub() {
+  if (!hub) { setScoreStatus(""); return; }
+  setScoreStatus("Submitting …");
+  const r = await hub.submitScore({
+    board: levelHash(levelIndex), score: S.moves,
+    details: { moves: S.moves, pushes: S.pushes }, proof: solutionString(),
+  });
+  if (r.ok) setScoreStatus(`🌍 Rank ${r.rank} of ${r.players}` +
+    (r.personalBest ? " · new personal best!" : ` · your best: ${r.best.details.moves} moves`), "ok");
+  else setScoreStatus(r.error, r.queued ? "" : "err");
+}
+function showBoard() { if (hub) hub.showLeaderboard({ board: levelHash(levelIndex) }); }
+
+$("btnBoard").style.display = hub ? "" : "none";
+$("winBoard").style.display = hub ? "" : "none";
+$("btnBoard").onclick = () => { showBoard(); blurBtn(); };
+$("winBoard").onclick = () => { showBoard(); blurBtn(); };
+
+/* ============================================================
+   START
+   ============================================================ */
+buildLegend();
+loadLevel(levelIndex);
+requestAnimationFrame(render);
+setTimeout(resize, 0);
+if (!store.get("seenHelp", false)) (hub ? hub.started : Promise.resolve()).then(showHelp);
+</script>
+</body>
+</html>
