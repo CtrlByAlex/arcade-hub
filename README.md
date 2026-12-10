@@ -42,6 +42,7 @@ unter Windows – auch komplett **offline**, ohne npm-Pakete und ohne externe Di
 | **Ping!** | Reaktionstest: so schnell wie möglich reagieren, wenn die Server-Lampe grün wird. Kleinstes Beispiel für eigene Spiele. | Durchschnitt aus 5 Runden in ms, Grenzwert-Prüfung. |
 | **Impossible Mission** | Retro-Weltraum-Shooter mit Tornado oder Eurofighter, Asteroiden, Feindjägern und Power-ups. | Eine Bestenliste pro Jet, Grenzwert-Prüfung. |
 | **ITP – The Game** | Breakout-Variante aus derselben Reihe: zerknülltes Papier mit dem Ablagekorb auffangen und zehn Level „Infinite Test Procedures“ abarbeiten – geheftete Dokumente, Ordner, wuchernde Prozeduren und Büro-Power-ups. | Eine Bestenliste, höchste Punktzahl gewinnt, erreichtes Level als Zusatzspalte. Grenzwert-Prüfung. |
+| **Coming soon** (`games/platzhalter/`) | Platzhalter für ein weiteres Spiel: einfach die eigene HTML-Datei als `index.html` hineinkopieren. | Keine globale Bestenliste, das Spiel führt nur seine lokale. |
 
 ## Installation mit Docker
 
@@ -238,6 +239,23 @@ aufrufen, Server neu starten. Bei Docker ist `games/` eingebunden, ein Neubau is
 
 Ausführlich mit allen Optionen: **[docs/spiele-entwickeln.md](docs/spiele-entwickeln.md)**
 
+### Spiel ohne globale Bestenliste (Platzhalter)
+
+Für fertige HTML-Spiele, die ihre eigene lokale Bestenliste mitbringen, gibt es den Ordner
+`games/platzhalter/`:
+
+1. Die HTML-Datei des Spiels als `games/platzhalter/index.html` hineinkopieren (die vorhandene
+   Platzhalter-Datei überschreiben). Am Spiel muss nichts geändert werden.
+2. In `games/platzhalter/game.json` Titel, Beschreibung und Icon anpassen.
+   `"leaderboard": false` bleibt stehen.
+3. Server neu starten.
+
+Ohne globale Bestenliste gibt es keine Namensabfrage, keinen 🏆-Knopf und auf der Landing Page nur
+den Hinweis „High scores are kept on this PC only“. Optional bringt
+`<script src="/shared/hub.js"></script>` im `<head>` die Leiste mit „← All games“ ins Spiel.
+Den Ordner bei Bedarf umbenennen (Kleinbuchstaben, Ziffern, Bindestriche); für weitere solche
+Spiele den Ordner kopieren.
+
 ## Sicherheit
 
 - Namen und Texte werden immer als reiner Text angezeigt, nie als HTML. Datenbankzugriffe laufen
@@ -269,7 +287,8 @@ game-hub/
 │   ├── rackpusher/            index.html, game.json, verify.js
 │   ├── ping/                  index.html, game.json (Vorlage)
 │   ├── impossible-mission/    index.html, game.json
-│   └── itp/                   index.html, game.json
+│   ├── itp/                   index.html, game.json
+│   └── platzhalter/           Platzhalter für ein Spiel mit nur lokaler Bestenliste
 ├── scripts/
 │   ├── start-windows.cmd      Start unter Windows ohne Docker
 │   └── build-offline-bundle.* erzeugt das Offline-Paket

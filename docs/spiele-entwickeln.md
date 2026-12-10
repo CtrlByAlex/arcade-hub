@@ -6,6 +6,7 @@ bekommt es Namensabfrage, gemeinsame Bestenliste und Live-Updates.
 
 - [Neues Spiel in 5 Schritten](#neues-spiel-in-5-schritten)
 - [game.json](#gamejson)
+- [Ohne globale Bestenliste](#ohne-globale-bestenliste)
 - [Mehrere Bestenlisten](#mehrere-bestenlisten)
 - [Schummelschutz](#schummelschutz)
 - [hub.js – API für Spiele](#hubjs--api-für-spiele)
@@ -101,6 +102,7 @@ Taucht das Spiel nicht auf, steht im Log `game skipped: …` mit dem Grund
 | `icon` | nein | Emoji (`"🎯"`) oder Bilddatei im Spielordner (`"thumb.png"`) |
 | `order` | nein | Reihenfolge auf der Landing Page (kleiner = weiter vorne) |
 | `askPlayer` | nein | `false` = Namensdialog nur, wenn noch kein Name bekannt ist (Standard: immer fragen) |
+| `leaderboard` | nein | `false` = keine globale Bestenliste, das Spiel führt nur seine eigene lokale – siehe [unten](#ohne-globale-bestenliste) |
 | `verify` | nein | `"none"` (Standard), `"bounds"` oder `"module"` – siehe [Schummelschutz](#schummelschutz) |
 | `bounds` | bei `bounds` | `{ "min": 100, "max": 3000 }` |
 | `boards` | nein | mehrere Bestenlisten – siehe [unten](#mehrere-bestenlisten) |
@@ -113,6 +115,28 @@ Taucht das Spiel nicht auf, steht im Log `game skipped: …` mit dem Grund
 Rangfolge: erst `score`, dann die `tiebreak`-Felder, dann gewinnt, wer zuerst da war.
 Pro Spieler zählt in jeder Bestenliste nur sein bestes Ergebnis. Spielernamen werden genau so
 gespeichert, wie sie eingegeben wurden („Sandra“ und „sandra“ sind zwei Spieler).
+
+---
+
+## Ohne globale Bestenliste
+
+Mit `"leaderboard": false` in der `game.json` erscheint das Spiel auf der Landing Page, hat aber
+keine gemeinsame Bestenliste. Gedacht für fertige HTML-Spiele mit eigener lokaler Bestenliste,
+die unverändert übernommen werden sollen. Vorlage: [`games/platzhalter/`](../games/platzhalter/).
+
+```json
+{
+  "title": "Mein Spiel",
+  "description": "Kurzer Text für die Karte.",
+  "icon": "🧩",
+  "leaderboard": false
+}
+```
+
+- Die Karte zeigt nur „▶ Play“ und den Hinweis, dass die Bestenliste lokal ist.
+- `hub.js` ist optional. Eingebunden bringt es nur die Leiste mit „← All games“, ohne
+  Namensdialog und ohne 🏆. `submitScore()` liefert `{ ok: false, local: true }`.
+- Der Server nimmt für das Spiel keine Ergebnisse an.
 
 ---
 

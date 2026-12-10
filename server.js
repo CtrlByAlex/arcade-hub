@@ -167,6 +167,7 @@ async function handle(req, res) {
 
     if (req.method === "GET" && p === "/api/games") {
       const list = [...games.values()].sort((a, b) => a.order - b.order || a.title.localeCompare(b.title)).map(m => {
+        if (!m.leaderboard) return { ...publicManifest(m), stats: null, leader: null, leaders: [] };   // local scores only
         const stats = store.gameStats(m.id);
         const board = m.boards[0];
         const leader = store.top(m, board.id, 1)[0] || null;
@@ -187,6 +188,7 @@ async function handle(req, res) {
     if (!m) return json(res, 404, { error: "Unknown game" });
 
     if (req.method === "GET" && !gm[2]) return json(res, 200, publicManifest(m));
+    if (!m.leaderboard) return json(res, 404, { error: "This game has no global leaderboard" });
 
     if (req.method === "GET" && gm[2]) {
       const board = url.searchParams.get("board") || m.boards[0].id;

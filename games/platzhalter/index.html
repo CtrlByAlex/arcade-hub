@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Coming soon</title>
+<!--
+  PLACEHOLDER – replace this file with your game.
+
+  1. Copy your game's HTML file into this folder as index.html (overwrite this file).
+  2. Adjust title, description and icon in game.json.
+  3. Restart the server (Docker: docker compose restart).
+
+  "leaderboard": false in game.json: no global leaderboard, no name prompt.
+  The game keeps its own local high score list (e.g. in localStorage).
+
+  Optional: the line below adds the slim bar with "← All games" on top.
+  Copy it into the <head> of your game if you want that bar there too.
+-->
+<script src="/shared/hub.js"></script>
+<style>
+  html, body { margin: 0; height: 100%; }
+  body { display: flex; flex-direction: column; background: #0d1117; color: #e6edf3;
+         font-family: "Segoe UI", system-ui, -apple-system, Roboto, Arial, sans-serif; }
+  main { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
+         padding: 20px; text-align: center; }
+  .icon { font-size: 64px; }
+  h1 { margin: 0; font-size: 30px; }
+  p { margin: 0; color: #8b949e; max-width: 420px; line-height: 1.5; }
+  a { color: #39c5f0; }
+</style>
+</head>
+<body>
+<main>
+  <div class="icon">🧩</div>
+  <h1>Coming soon</h1>
+  <p>A new game is on its way. Until then, this slot is reserved.</p>
+  <p><a href="/">← Back to all games</a></p>
+</main>
+</body>
+</html>
