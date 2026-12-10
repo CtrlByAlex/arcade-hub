@@ -41,6 +41,7 @@ unter Windows – auch komplett **offline**, ohne npm-Pakete und ohne externe Di
 | **RackPusher** | Sokoban im Rechenzentrum: Generatoren andocken, Stromkreise schalten, Server-Racks auf ihre Plätze schieben. 9 Level. | Eine Bestenliste pro Level, wenigste Züge gewinnen. Vom Server durch Nachspielen geprüft. |
 | **Ping!** | Reaktionstest: so schnell wie möglich reagieren, wenn die Server-Lampe grün wird. Kleinstes Beispiel für eigene Spiele. | Durchschnitt aus 5 Runden in ms, Grenzwert-Prüfung. |
 | **Impossible Mission** | Retro-Weltraum-Shooter mit Tornado oder Eurofighter, Asteroiden, Feindjägern und Power-ups. | Eine Bestenliste pro Jet, Grenzwert-Prüfung. |
+| **ITP – The Game** | Breakout-Variante aus derselben Reihe: zerknülltes Papier mit dem Ablagekorb auffangen und zehn Level „Infinite Test Procedures“ abarbeiten – geheftete Dokumente, Ordner, wuchernde Prozeduren und Büro-Power-ups. | Eine Bestenliste, höchste Punktzahl gewinnt, erreichtes Level als Zusatzspalte. Grenzwert-Prüfung. |
 
 ## Installation mit Docker
 
@@ -267,7 +268,8 @@ game-hub/
 ├── games/
 │   ├── rackpusher/            index.html, game.json, verify.js
 │   ├── ping/                  index.html, game.json (Vorlage)
-│   └── impossible-mission/    index.html, game.json
+│   ├── impossible-mission/    index.html, game.json
+│   └── itp/                   index.html, game.json
 ├── scripts/
 │   ├── start-windows.cmd      Start unter Windows ohne Docker
 │   └── build-offline-bundle.* erzeugt das Offline-Paket

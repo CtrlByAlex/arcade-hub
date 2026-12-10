@@ -1,0 +1,16 @@
+{
+  "title": "ITP - The Game",
+  "description": "Breakout in the test department: catch the crumpled paper with your tray and clear ten levels of Infinite Test Procedures. Stapled documents, folders, spreading procedures and office-supply power-ups.",
+  "icon": "📄",
+  "order": 4,
+  "verify": "bounds",
+  "bounds": { "min": 10, "max": 9999990 },
+  "score": {
+    "label": "Score",
+    "order": "desc",
+    "format": "int",
+    "columns": [
+      { "key": "level", "label": "Level" }
+    ]
+  }
+}
