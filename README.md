@@ -41,7 +41,7 @@ unter Windows – auch komplett **offline**, ohne npm-Pakete und ohne externe Di
 | **RackPusher** | Sokoban im Rechenzentrum: Generatoren andocken, Stromkreise schalten, Server-Racks auf ihre Plätze schieben. 9 Level. | Eine Bestenliste pro Level, wenigste Züge gewinnen. Vom Server durch Nachspielen geprüft. |
 | **Ping!** | Reaktionstest: so schnell wie möglich reagieren, wenn die Server-Lampe grün wird. Kleinstes Beispiel für eigene Spiele. | Durchschnitt aus 5 Runden in ms, Grenzwert-Prüfung. |
 | **Impossible Mission** | Retro-Weltraum-Shooter mit Tornado oder Eurofighter, Asteroiden, Feindjägern und Power-ups. | Eine Bestenliste pro Jet, Grenzwert-Prüfung. |
-| **ITP – The Game** | Breakout-Variante aus derselben Reihe: zerknülltes Papier mit dem Ablagekorb auffangen und zehn Level „Infinite Test Procedures“ abarbeiten – geheftete Dokumente, Ordner, wuchernde Prozeduren und Büro-Power-ups. | Eine Bestenliste, höchste Punktzahl gewinnt, erreichtes Level als Zusatzspalte. Grenzwert-Prüfung. |
+| **ITP – The Game** | Breakout-Variante aus derselben Reihe fürs Projektteam: mit der Papierkugel die „Infinite Test Procedures“ eine nach der anderen erledigen – Einzelseiten, geheftete Dokumente, Ordner und Prozeduren, die sich immer weiter vermehren. Kaum ist eine ITP erledigt, wartet schon die nächste: Sie heißen nicht umsonst *infinite*. | Eine Bestenliste, höchste Punktzahl gewinnt, erreichtes Level als Zusatzspalte. Grenzwert-Prüfung. |
 | **Coming soon** (`games/platzhalter/`) | Platzhalter für ein weiteres Spiel: einfach die eigene HTML-Datei als `index.html` hineinkopieren. | Keine globale Bestenliste, das Spiel führt nur seine lokale. |
 
 ## Installation mit Docker

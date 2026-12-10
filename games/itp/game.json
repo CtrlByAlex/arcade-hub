@@ -1,6 +1,6 @@
 {
   "title": "ITP - The Game",
-  "description": "Breakout in the test department: catch the crumpled paper with your tray and clear ten levels of Infinite Test Procedures. Stapled documents, folders, spreading procedures and office-supply power-ups.",
+  "description": "Breakout for the project team: bounce the crumpled paper ball and knock out Infinite Test Procedures one by one – single pages, stapled documents, folders and procedures that keep multiplying. Every ITP you close makes room for the next. They're called infinite for a reason.",
   "icon": "📄",
   "order": 4,
   "verify": "bounds",
