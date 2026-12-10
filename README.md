@@ -41,6 +41,8 @@ unter Windows – auch komplett **offline**, ohne npm-Pakete und ohne externe Di
 | **RackPusher** | Sokoban im Rechenzentrum: Generatoren andocken, Stromkreise schalten, Server-Racks auf ihre Plätze schieben. 9 Level. | Eine Bestenliste pro Level, wenigste Züge gewinnen. Vom Server durch Nachspielen geprüft. |
 | **Ping!** | Reaktionstest: so schnell wie möglich reagieren, wenn die Server-Lampe grün wird. Kleinstes Beispiel für eigene Spiele. | Durchschnitt aus 5 Runden in ms, Grenzwert-Prüfung. |
 | **Impossible Mission** | Retro-Weltraum-Shooter mit Tornado oder Eurofighter, Asteroiden, Feindjägern und Power-ups. | Eine Bestenliste pro Jet, Grenzwert-Prüfung. |
+| **ITP – The Game** | Breakout-Variante aus derselben Reihe fürs Projektteam: mit der Papierkugel die „Infinite Test Procedures“ eine nach der anderen erledigen – Einzelseiten, geheftete Dokumente, Ordner und Prozeduren, die sich immer weiter vermehren. Kaum ist eine ITP erledigt, wartet schon die nächste: Sie heißen nicht umsonst *infinite*. | Eine Bestenliste, höchste Punktzahl gewinnt, erreichtes Level als Zusatzspalte. Grenzwert-Prüfung. |
+| **Fly the Mission** (Platzhalter) | Mission im Kampfjet: in der Luft am Tanker betanken, Ziele hinter den feindlichen Linien bombardieren und gegnerische Jets mit Ausweichmanövern, Flares und Chaff abschütteln. Noch ein Platzhalter: die Spiel-HTML wird später als `games/fly-the-mission/index.html` eingesetzt. | Keine globale Bestenliste, das Spiel führt nur seine lokale. |
 
 ## Installation mit Docker
 
@@ -237,6 +239,23 @@ aufrufen, Server neu starten. Bei Docker ist `games/` eingebunden, ein Neubau is
 
 Ausführlich mit allen Optionen: **[docs/spiele-entwickeln.md](docs/spiele-entwickeln.md)**
 
+### Spiel ohne globale Bestenliste (Platzhalter „Fly the Mission“)
+
+Für fertige HTML-Spiele, die ihre eigene lokale Bestenliste mitbringen, gibt es den Ordner
+`games/fly-the-mission/`:
+
+1. Die HTML-Datei des Spiels als `games/fly-the-mission/index.html` hineinkopieren (die vorhandene
+   Platzhalter-Datei überschreiben). Am Spiel muss nichts geändert werden.
+2. In `games/fly-the-mission/game.json` bei Bedarf Titel, Beschreibung und Icon anpassen.
+   `"leaderboard": false` bleibt stehen.
+3. Server neu starten.
+
+Ohne globale Bestenliste gibt es keine Namensabfrage, keinen 🏆-Knopf und auf der Landing Page nur
+den Hinweis „High scores are kept on this PC only“. Optional bringt
+`<script src="/shared/hub.js"></script>` im `<head>` die Leiste mit „← All games“ ins Spiel.
+Den Ordner bei Bedarf umbenennen (Kleinbuchstaben, Ziffern, Bindestriche); für weitere solche
+Spiele den Ordner kopieren.
+
 ## Sicherheit
 
 - Namen und Texte werden immer als reiner Text angezeigt, nie als HTML. Datenbankzugriffe laufen
@@ -267,7 +286,9 @@ game-hub/
 ├── games/
 │   ├── rackpusher/            index.html, game.json, verify.js
 │   ├── ping/                  index.html, game.json (Vorlage)
-│   └── impossible-mission/    index.html, game.json
+│   ├── impossible-mission/    index.html, game.json
+│   ├── itp/                   index.html, game.json
+│   └── fly-the-mission/       Platzhalter, nur lokale Bestenliste
 ├── scripts/
 │   ├── start-windows.cmd      Start unter Windows ohne Docker
 │   └── build-offline-bundle.* erzeugt das Offline-Paket

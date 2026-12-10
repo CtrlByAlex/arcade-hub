@@ -23,6 +23,9 @@
  *   GameHub.live                       true while the live connection is up
  *   GameHub.on("score" | "player", fn) live score events / name changes
  *   GameHub.format(value, format)      "int" | "decimal" | "ms" | "seconds" | "time"
+ *
+ * Games with "leaderboard": false in game.json keep only their own local high score list:
+ * no name prompt, no 🏆 button, submitScore() answers { ok: false, local: true }.
  */
 (function () {
   "use strict";
@@ -191,8 +194,11 @@
     liveDot = el("span", "gh-live"); liveDot.title = "Live updates";
     title.appendChild(liveDot); title.appendChild(document.createTextNode(m ? m.title : ""));
     nameBtn = el("button"); nameBtn.title = "Change name"; nameBtn.onclick = () => askPlayer({ button: "Save" });
-    const board = el("button", null, "🏆"); board.title = "Leaderboard"; board.onclick = () => showLeaderboard({});
-    bar.append(back, title, nameBtn, board);
+    if (m && m.leaderboard === false) bar.append(back, title);   // local scores only: no name, no leaderboard
+    else {
+      const board = el("button", null, "🏆"); board.title = "Leaderboard"; board.onclick = () => showLeaderboard({});
+      bar.append(back, title, nameBtn, board);
+    }
     document.body.insertBefore(bar, document.body.firstChild);
     renderBar();
     if (live.connected) liveDot.classList.add("on");
@@ -204,6 +210,8 @@
   }
   async function submitScore({ board, score, details, proof, game = gameId } = {}) {
     if (!game) return { ok: false, error: "Not running inside the game hub" };
+    const gm = await getManifest(game);
+    if (gm && gm.leaderboard === false) return { ok: false, local: true, error: "This game has no global leaderboard" };
     if (!player) await askPlayer({ button: "Submit" });
     const body = { board, player, score, details, proof };
     try {
@@ -240,6 +248,7 @@
   async function showLeaderboard({ game = gameId, board } = {}) {
     if (!game) return;
     const m = await getManifest(game);
+    if (m && m.leaderboard === false) return;   // local scores only
     const card = el("div", "gh-card");
     card.appendChild(el("h2", null, "🏆 " + (m ? m.title : "Leaderboard")));
     const nav = el("div", "gh-nav");
@@ -341,6 +350,7 @@
     if (!gameId) { resolveStarted(player); return; }
     await buildBar();
     const m = await ready;
+    if (m && m.leaderboard === false) { resolveStarted(player); return; }   // local scores only: no name needed
     if (m && m.askPlayer === false && player) { resolveStarted(player); return; }
     resolveStarted(await askPlayer({ subtitle: m ? `${m.title} · your name appears on the leaderboard.` : undefined }));
   }

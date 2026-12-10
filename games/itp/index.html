@@ -1,0 +1,1653 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ITP - The Game</title>
+<!-- Game Hub: name prompt, shared live leaderboard. Missing when opened as a local file; the game then uses its local high score list. -->
+<script src="/shared/hub.js"></script>
+<style>
+  html, body { margin: 0; height: 100%; background: #05050a; overflow: hidden; }
+  body { display: flex; flex-direction: column; align-items: center; justify-content: center; }
+  canvas {
+    display: block;
+    image-rendering: crisp-edges;   /* Fallback */
+    image-rendering: pixelated;     /* Chrome, Edge, Firefox */
+  }
+</style>
+</head>
+<body>
+<canvas id="game" width="320" height="240"></canvas>
+<script>
+"use strict";
+/* =====================================================================
+   ITP - THE GAME  ·  "Infinite Test Procedures"
+   Ein Breakout-Klon aus der Reihe von "Impossible Mission".
+   Läuft komplett offline per Doppelklick (file://).
+
+   Schnell anpassen:
+   - Balancing:  Abschnitt 1 (CFG) und POWERUPS
+   - Level:      Abschnitt 2 (LEVELS) – Text-Raster, 10 Spalten × max. 9 Zeilen
+   ===================================================================== */
+
+/* =====================================================================
+   1. KONFIGURATION – alle zentralen Spielwerte zum Nachjustieren
+   ===================================================================== */
+const CFG = {
+  WIDTH: 320, HEIGHT: 240,          // interne Auflösung
+  STEP: 1 / 120,                    // fester Simulationsschritt (s)
+  START_LEVEL: 1,                   // zum Testen einzelner Level (1–10)
+
+  // Spielfeld (Innenkanten der Wände)
+  FIELD_L: 8, FIELD_R: 312, FIELD_T: 22,
+  // Dokument-Raster: 10 Spalten × 9 Zeilen, Zelle 30×17, Dokument 28×15
+  GRID_X: 10, GRID_Y: 32, GRID_COLS: 10, GRID_ROWS: 9,
+  CELL_W: 30, CELL_H: 17, DOC_W: 28, DOC_H: 15,
+
+  // Spielerfigur (Tester mit Ablagekorb)
+  PADDLE_Y: 212,                    // Oberkante des Korbs
+  TRAY_W: 30, TRAY_W_WIDE: 46, TRAY_W_SMALL: 18,
+  PADDLE_SPEED: 240,                // px/s mit Tastatur
+  MOUSE_SPEED: 900,                 // px/s max. Nachführung bei Maussteuerung
+  BOUNCE_ANGLE: 62,                 // max. Abprallwinkel am Korbrand (Grad zur Senkrechten)
+
+  // Ball (zerknülltes Papier)
+  BALL_SPEED_BASE: 125,             // px/s in Level 1
+  BALL_SPEED_PER_LEVEL: 9,          // + pro Level
+  BALL_SPEED_MAX: 300,
+  BALL_SPEEDUP_PER_HIT: 0.004,      // zieht pro Korbkontakt leicht an ...
+  BALL_SPEEDUP_MAX: 0.15,           // ... bis max. +15 %
+  BALL_MIN_VY: 0.28,                // min. senkrechter Anteil (gegen Endlos-Waagerecht)
+  MAX_BALLS: 8,
+  SUBSTEP_PX: 1,                    // max. Weg pro Kollisions-Teilschritt (verhindert Tunneln)
+
+  // Leben & Punkte
+  START_LIVES: 3, MAX_LIVES: 9,
+  EXTRA_LIFE_EVERY: 25000,
+  HIT_SCORE: 10,                    // pro Treffer auf ein Mehrfach-Dokument
+  LEVEL_BONUS: 500,                 // × Levelnummer
+  WIN_LIFE_BONUS: 2000,             // pro übrigem Leben am Ende
+
+  // Dokumenttypen (Zeichen im Level-Raster)
+  DOCS: {
+    S: { hp: 1, score: 50 },        // Einzelseite
+    D: { hp: 2, score: 100 },       // geheftetes Dokument
+    T: { hp: 3, score: 150 },       // dickes geheftetes Dokument
+    O: { hp: 4, score: 250 },       // Ordner
+    W: { hp: 1, score: 120 },       // wuchernde Prozedur
+    X: { hp: Infinity, score: 0 }   // Normdokument (unzerstörbar, zählt nicht)
+  },
+
+  // Wuchernde Prozeduren
+  PROLIF_CHANCE: 0.45,              // Wahrscheinlichkeit für Nachwuchs in Level 1 ...
+  PROLIF_CHANCE_PER_LEVEL: 0.03,    // ... + pro Level
+  PROLIF_COUNT_WEIGHTS: [55, 30, 15], // Gewichte für 1, 2 oder 3 neue Dokumente
+
+  // "A wild ITP appears!" (Anti-Trödel)
+  IDLE_TIME: 15,                    // s ohne Treffer in Level 1 ...
+  IDLE_TIME_PER_LEVEL: 0.9,         // ... minus pro Level
+  IDLE_TIME_MIN: 7,
+  IDLE_SPAWN_MIN: 2, IDLE_SPAWN_MAX: 4,
+  IDLE_WARN: 0.6,                   // ab diesem Anteil zeigt das HUD die Warnung
+
+  // Regeln für neu erzeugte Dokumente (Wuchern + Trödel)
+  SPAWN_CAP_BASE: 8,                // max. neue Dokumente pro Level ...
+  SPAWN_CAP_PER_LEVEL: 2,           // ... + pro Level
+  SPAWN_BALL_CLEAR: 10,             // Mindestabstand (px) neuer Dokumente zum Ball
+  POP_TIME: 0.35,                   // Dauer der "Plopp"-Animation (s)
+  SPAWN_WEIGHTS: lvl => ({ S: 10, D: 1 + lvl * 0.5, T: lvl * 0.3, W: 0.6 + lvl * 0.25 }),
+
+  // Power-Ups
+  PU_CHANCE: 0.13,                  // Anteil der zerstörten Dokumente mit Power-Up
+  PU_FALL: 48,                      // Fallgeschwindigkeit px/s
+  PU_MAX: 3,                        // max. gleichzeitig fallend
+  LASER_COOLDOWN: 0.32,             // s zwischen zwei Stempelschüssen
+  LASER_SPEED: 260,
+  SLOW_MULT: 0.65, FAST_MULT: 1.35,
+
+  // Effekte
+  SHAKE_MAX: 4, SHAKE_SCALE: 0.6, SHAKE_DECAY: 22,
+  MAX_PARTICLES: 700,
+  MASTER_VOLUME: 0.5
+};
+const W = CFG.WIDTH, H = CFG.HEIGHT, TAU = Math.PI * 2;
+const BR = 2;                       // halbe Ballgröße (Ball = 4×4 px)
+
+// Power-Ups: name = Einblendung, good = positiv/negativ, weight = Häufigkeit, time = Dauer (0 = sofort)
+const POWERUPS = {
+  wide:   { name: 'BIGGER TRAY',    good: true,  weight: 14, time: 18 },
+  multi:  { name: 'MULTIBALL',      good: true,  weight: 12, time: 0 },
+  slow:   { name: 'COFFEE BREAK',   good: true,  weight: 12, time: 12 },
+  laser:  { name: 'APPROVED STAMP', good: true,  weight: 10, time: 10 },
+  sticky: { name: 'GLUE',           good: true,  weight: 10, time: 15 },
+  shred:  { name: 'SHREDDER',       good: true,  weight: 7,  time: 8 },
+  life:   { name: 'EXTRA TESTER',   good: true,  weight: 4,  time: 0 },
+  small:  { name: 'TINY TRAY',      good: false, weight: 8,  time: 12 },
+  fast:   { name: 'DEADLINE',       good: false, weight: 8,  time: 10 }
+};
+const PU_OPPOSITE = { wide: 'small', small: 'wide', slow: 'fast', fast: 'slow' };
+const TIMED_PU = ['wide', 'small', 'slow', 'fast', 'laser', 'sticky', 'shred'];
+
+/* =====================================================================
+   2. LEVEL – 10 Spalten, bis zu 9 Zeilen. Zeichen:
+      .  frei            S  Einzelseite (1 Treffer)
+      D  geheftet (2)    T  dick geheftet (3)    O  Ordner (4)
+      W  wuchernde Prozedur (1, erzeugt evtl. neue Dokumente)
+      X  Normdokument (unzerstörbar, zählt nicht zum Levelziel)
+   Die Schwierigkeit (Balltempo, Trödel-Timer, Wuchern) steigt über CFG
+   automatisch mit der Levelnummer.
+   ===================================================================== */
+const LEVELS = [
+  { name: 'SMOKE TEST', motto: 'DOES IT EVEN START?', map: [
+    '..........',
+    '..........',
+    '.SSSSSSSS.',
+    '.SSSSSSSS.',
+    '.SSSSSSSS.',
+    '..SSSSSS..'
+  ] },
+  { name: 'UNIT TESTS', motto: 'ONE THING AT A TIME.', hint: 'NEW: STAPLED DOCUMENTS NEED 2 HITS', map: [
+    '..........',
+    'DD.DDDD.DD',
+    'SS.SSSS.SS',
+    'SS.SSSS.SS',
+    '..........',
+    '.SS.SS.SS.',
+    '.SS.SS.SS.'
+  ] },
+  { name: 'INTEGRATION', motto: 'NOW EVERYTHING TOUCHES EVERYTHING.', hint: 'NEW: SPREADING PROCEDURES MULTIPLY!', map: [
+    '..........',
+    'DDDDDDDDDD',
+    'S.S.SS.S.S',
+    '.SSSSSSSS.',
+    'S.S.SS.S.S',
+    'DDDDDDDDDD',
+    '....WW....'
+  ] },
+  { name: 'REGRESSION', motto: 'THE OLD BUGS ARE BACK.', map: [
+    '..........',
+    'T........T',
+    'DT......TD',
+    'SDT....TDS',
+    '.SDTWWTDS.',
+    '..SDTTDS..',
+    '...SDDS...',
+    '....SS....'
+  ] },
+  { name: 'SYSTEM TEST', motto: 'THE WHOLE THING. ALL OF IT.', hint: 'NEW: FOLDERS NEED 4 HITS', map: [
+    '..........',
+    'TTTTTTTTTT',
+    'T........T',
+    'T.SSWWSS.T',
+    'T.SDOODS.T',
+    'T.SSWWSS.T',
+    'T........T',
+    'TTTT..TTTT'
+  ] },
+  { name: 'ACCEPTANCE', motto: 'THE CUSTOMER IS WATCHING.', hint: 'NEW: STANDARDS ARE UNBREAKABLE', map: [
+    '..........',
+    '.........O',
+    '........OD',
+    'X......ODS',
+    'SD....ODS.',
+    'DSD..ODS..',
+    '.DSDODS...',
+    '..DSDS..X.',
+    '...WW.....'
+  ] },
+  { name: 'RELEASE CANDIDATE', motto: 'FREEZE! (MOSTLY.)', map: [
+    '..........',
+    'TTT....DDD',
+    'T..T..D...',
+    'TTT.WWD...',
+    'T.T...D...',
+    'T..T...DDD',
+    'SSSSSSSSSS',
+    '.X..XX..X.'
+  ] },
+  { name: 'HOTFIX', motto: 'IN PRODUCTION. ON A FRIDAY.', map: [
+    '....WW....',
+    '...WDDW...',
+    '..WDTTDW..',
+    '.WDTOOTDW.',
+    '.WDTOOTDW.',
+    '..WDTTDW..',
+    'X..WDDW..X',
+    '....SS....'
+  ] },
+  { name: 'AUDIT', motto: 'EVERY PAGE WILL BE CHECKED.', map: [
+    '..........',
+    'OOOOOOOOOO',
+    'X.SSSSSS.X',
+    'TTTTTTTTTT',
+    'X.WSSSSW.X',
+    'DDDDDDDDDD',
+    '..X....X..'
+  ] },
+  { name: 'INFINITE TEST PROCEDURES', motto: 'THERE IS NO LAST ONE.', map: [
+    'OO..OO..OO',
+    '.TTT..TTT.',
+    'T.W.TT.W.T',
+    'T..TXXT..T',
+    'T.W.TT.W.T',
+    '.TTT..TTT.',
+    'X.DDDDDD.X',
+    '..WSSSSW..'
+  ] }
+];
+// Level-Raster prüfen (Tippfehler sofort in der Konsole sehen)
+LEVELS.forEach((L, i) => {
+  if (L.map.length > CFG.GRID_ROWS) console.warn('Level ' + (i + 1) + ': zu viele Zeilen');
+  L.map.forEach((r, y) => {
+    if (r.length !== CFG.GRID_COLS) console.warn('Level ' + (i + 1) + ', Zeile ' + (y + 1) + ': ' + r.length + ' statt ' + CFG.GRID_COLS + ' Zeichen');
+    for (const ch of r) if (ch !== '.' && !CFG.DOCS[ch]) console.warn('Level ' + (i + 1) + ': unbekanntes Zeichen "' + ch + '"');
+  });
+});
+
+/* =====================================================================
+   3. PALETTE (16 Farben, wie Impossible Mission) – Sprites nutzen 0–f
+   ===================================================================== */
+const PAL = [
+  '#0b0b14', // 0 Hintergrund
+  '#1a1c3a', // 1 Nachtblau
+  '#3b3f6b', // 2 Schiefer
+  '#6a6f9e', // 3 Graublau
+  '#a3a8c8', // 4 Hellgrau
+  '#f2f0e6', // 5 Weiß (Papier)
+  '#5a3a2a', // 6 Dunkelbraun
+  '#8a5a3c', // 7 Braun
+  '#b9875a', // 8 Sand
+  '#e33b3b', // 9 Rot
+  '#ff8c1a', // a Orange
+  '#ffd84a', // b Gelb
+  '#3fbf5f', // c Grün
+  '#2f8fd8', // d Blau
+  '#8fd3ff', // e Cyan
+  '#6b4a8c'  // f Violett
+];
+const C = ch => PAL[parseInt(ch, 16)];
+
+/* =====================================================================
+   4. SPRITES – Pixel-Matrizen. '.' = transparent, sonst Paletten-Index.
+   ===================================================================== */
+function mirrorRows(half) {
+  return half.map(r => r + r.slice(0, -1).split('').reverse().join(''));
+}
+function matrixToCanvas(rows, map) {
+  const cv = document.createElement('canvas');
+  cv.width = rows[0].length; cv.height = rows.length;
+  const c = cv.getContext('2d');
+  rows.forEach((r, y) => {
+    for (let x = 0; x < r.length; x++) {
+      if (r[x] === '.') continue;
+      c.fillStyle = C(map && map[r[x]] ? map[r[x]] : r[x]); c.fillRect(x, y, 1, 1);
+    }
+  });
+  return cv;
+}
+
+// --- Tester mit erhobenen Armen (9×12), trägt den Ablagekorb ---
+const TESTER_A = [
+  "8..666..8",
+  "8.66666.8",
+  "8.68886.8",
+  "8.2e8e2.8",   // Brille
+  "8.88888.8",
+  "555585555",   // Schultern + Kragen
+  ".5559555.",   // Hemd mit roter Krawatte
+  "..55955..",
+  "..55955..",
+  "..11111..",
+  "..11.11..",
+  "..22.22.."
+];
+const TESTER_B = TESTER_A.slice(0, 10).concat([".11...11.", ".22...22."]); // Laufschritt
+// --- Mini-Tester für die Lebensanzeige (7×7) ---
+const MINI_TESTER = ["..666..", ".66666.", ".68886.", ".2e8e2.", ".88888.", "..888..", ".55955."];
+// --- Ball: zerknülltes Papier (4×4) ---
+const BALL = [".54.", "5554", "5543", ".43."];
+const BALL_SHRED_MAP = { 5: 'b', 4: 'a', 3: '9' };
+// --- Abfallende Seite (5×4) ---
+const SHEET = ["55554", "53335", "55555", "4555."];
+// --- Stempel-Geschoss (3×5) ---
+const STAMP_SHOT = [".9.", ".9.", "999", "999", "a.a"];
+
+// --- Power-Up-Icons (9×9) ---
+const PU_ICONS = {
+  wide: [
+    ".........",
+    ".b.....b.",
+    "bbbbbbbbb",
+    ".b.....b.",
+    ".........",
+    "4.......4",
+    "433333334",
+    ".4444444.",
+    "........."],
+  small: [
+    ".........",
+    "..b...b..",
+    "bbbb.bbbb",
+    "..b...b..",
+    ".........",
+    "..4...4..",
+    "..43334..",
+    "...444...",
+    "........."],
+  multi: [
+    "....5....",
+    "...555...",
+    "....5....",
+    ".........",
+    ".5.....5.",
+    "555...555",
+    ".5.....5.",
+    ".........",
+    "........."],
+  slow: [
+    "..4..4...",
+    ".4..4....",
+    "..4..4...",
+    "5555555..",
+    "57777755.",
+    "5777775.5",
+    "57777755.",
+    ".55555...",
+    "4444444.."],
+  laser: [
+    "...999...",
+    "...999...",
+    "....9....",
+    "....9....",
+    ".9999999.",
+    ".9999999.",
+    ".........",
+    "99.9.99.9",
+    "........."],
+  sticky: [
+    "....c....",
+    "...ccc...",
+    "..ccccc..",
+    ".ccc5ccc.",
+    ".cc5cccc.",
+    ".ccccccc.",
+    "..ccccc..",
+    "...ccc...",
+    "........."],
+  shred: [
+    "..55555..",
+    "..53335..",
+    "222222222",
+    "233333332",
+    "222222222",
+    ".5.5.5.5.",
+    ".5.5.5.5.",
+    ".5...5.5.",
+    "...5....."],
+  life: [
+    ".........",
+    ".99...99.",
+    "9599.9999",
+    "999999999",
+    "999999999",
+    ".9999999.",
+    "..99999..",
+    "...999...",
+    "....9...."],
+  fast: [
+    ".....bb..",
+    "....bb...",
+    "...bb....",
+    "..bbbbb..",
+    ".....bb..",
+    "....bb...",
+    "...bb....",
+    "..b......",
+    "........."]
+};
+
+// --- 3×5 Pixel-Schrift (wie Impossible Mission, ergänzt um ' # % *) ---
+const FONT = {
+  A:'010101111101101', B:'110101110101110', C:'011100100100011', D:'110101101101110',
+  E:'111100110100111', F:'111100110100100', G:'011100101101011', H:'101101111101101',
+  I:'111010010010111', J:'001001001101010', K:'101101110101101', L:'100100100100111',
+  M:'101111111101101', N:'110101101101101', O:'010101101101010', P:'110101110100100',
+  Q:'010101101110011', R:'110101110101101', S:'011100010001110', T:'111010010010010',
+  U:'101101101101111', V:'101101101101010', W:'101101111111101', X:'101101010101101',
+  Y:'101101010010010', Z:'111001010100111',
+  'Ä':'101010101111101', 'Ö':'101000111101111', 'Ü':'101000101101111',
+  '0':'111101101101111', '1':'010110010010111', '2':'110001010100111', '3':'110001010001110',
+  '4':'101101111001001', '5':'111100110001110', '6':'011100111101111', '7':'111001010010010',
+  '8':'111101111101111', '9':'111101111001110',
+  ' ':'000000000000000', '.':'000000000000010', ',':'000000000010100', ':':'000010000010000',
+  '-':'000000111000000', '+':'000010111010000', '=':'000111000111000', '!':'010010010000010',
+  '?':'110001010000010', '/':'001001010100100', '<':'001010100010001', '>':'100010001010100',
+  '(':'010100100100010', ')':'010001001001010', "'":'010010000000000', '#':'101111101111101',
+  '%':'101001010100101', '*':'000101010101000'
+};
+
+const SPR = {};
+function buildSprites() {
+  SPR.testerA = matrixToCanvas(TESTER_A);
+  SPR.testerB = matrixToCanvas(TESTER_B);
+  SPR.mini = matrixToCanvas(MINI_TESTER);
+  SPR.ball = matrixToCanvas(BALL);
+  SPR.ballShred = matrixToCanvas(BALL, BALL_SHRED_MAP);
+  SPR.sheet = matrixToCanvas(SHEET);
+  SPR.stamp = matrixToCanvas(STAMP_SHOT);
+  SPR.pu = {};
+  for (const k in PU_ICONS) SPR.pu[k] = matrixToCanvas(PU_ICONS[k]);
+}
+
+/* ---------- Dokument-Grafik (wird pro Dokument und Schadensstufe neu gemalt) ---------- */
+const PAGE_W = 26, PAGE_H = 13;
+function px(c, x, y, ch) { c.fillStyle = C(ch); c.fillRect(x, y, 1, 1); }
+function hline(c, x, y, w, ch) { c.fillStyle = C(ch); c.fillRect(x, y, w, 1); }
+// Eine Seite mit Rand und optionalem Eselsohr oben rechts
+function paintPage(c, ox, oy, paper, edge, fold) {
+  for (let y = 0; y < PAGE_H; y++) for (let x = 0; x < PAGE_W; x++) {
+    let ch = paper;
+    const fx = x - (PAGE_W - 4);
+    if (fold && fx >= 0 && y < 4) {
+      if (fx > y) continue;                       // umgeknickte Ecke: durchsichtig
+      ch = fx === y ? edge : '4';                 // Knick + Rückseite
+    } else if (x === 0 || y === 0 || x === PAGE_W - 1 || y === PAGE_H - 1) ch = edge;
+    px(c, ox + x, oy + y, ch);
+  }
+}
+// angedeutete Textzeilen mit "Wortlücken"
+function paintLines(c, ox, oy, x0, seed, col) {
+  const len1 = 9 + (seed % 9), len2 = 6 + ((seed >> 3) % 13);
+  for (let i = 0; i < len1 && x0 + i < 21; i++) if ((i + seed) % 6 !== 5) px(c, ox + x0 + i, oy + 2, col);
+  for (let i = 0; i < len2 && x0 + i < 24; i++) if ((i + (seed >> 2)) % 5 !== 4) px(c, ox + x0 + i, oy + 4, col);
+}
+// Risse: gezackte Linien von oben nach unten
+function paintCracks(c, ox, oy, n, seed) {
+  for (let k = 0; k < n; k++) {
+    let x = 5 + ((seed >> k) % 5) + k * 7;
+    for (let y = 0; y < 6 + k * 2 && y < PAGE_H; y++) {
+      px(c, ox + x, oy + y, '2');
+      if (((seed + y * 7 + k) % 3) === 0) x += (y & 1) ? 1 : -1;
+    }
+  }
+}
+function hashStr(s) { let h = 7; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) & 0xffff; return h; }
+
+function renderDoc(d) {
+  d.img = paintDoc(d, 0);
+  d.img2 = d.type === 'W' ? paintDoc(d, 1) : d.img;   // wuchernd: blinkender Warnstempel
+}
+function paintDoc(d, frame) {
+  const cv = document.createElement('canvas');
+  cv.width = CFG.DOC_W; cv.height = CFG.DOC_H;
+  const c = cv.getContext('2d');
+  const seed = hashStr(d.id), dmg = d.max === Infinity ? 0 : d.max - d.hp;
+  if (d.type === 'X') {                           // Normdokument: Metallplatte
+    for (let y = 0; y < PAGE_H; y++) for (let x = 0; x < PAGE_W; x++) {
+      const e = x === 0 || y === 0 || x === PAGE_W - 1 || y === PAGE_H - 1;
+      px(c, x + 1, y + 1, e ? '1' : y === 1 ? '4' : ((x + y) % 7 === 0 ? '4' : '3'));
+    }
+    for (const [x, y] of [[2, 2], [23, 2], [2, 10], [23, 10]]) px(c, x + 1, y + 1, '5');
+    drawTextOn(c, 'NORM', 14, 5, '5', 1, 'center', '1');
+    return cv;
+  }
+  if (d.type === 'O') {                           // Ordner
+    const cover = dmg >= 2 ? '8' : '7', edge = '6';
+    if (d.hp >= 3) hline(c, 3, 13, 22, '5');      // herausschauende Seiten ...
+    if (d.hp >= 4) hline(c, 4, 14, 20, '4');      // ... fallen mit dem Schaden ab
+    for (let y = 0; y < PAGE_H; y++) for (let x = 0; x < PAGE_W; x++) {
+      const e = x === 0 || y === 0 || x === PAGE_W - 1 || y === PAGE_H - 1;
+      px(c, x, y, e ? edge : cover);
+    }
+    c.fillStyle = C('5'); c.fillRect(2, 1, 22, 4);  // Rückenschild
+    hline(c, 4, 2, 10, '3'); hline(c, 4, 3, 6 + seed % 8, '3');
+    px(c, 20, 2, '1'); px(c, 21, 2, '1'); px(c, 20, 3, '1'); px(c, 21, 3, '1'); // Griffloch
+    drawTextOn(c, d.id, 2, 6, dmg >= 3 ? 'b' : '5', 1, 'left');
+    if (dmg) paintCracks(c, 0, 0, dmg, seed);
+    return cv;
+  }
+  // Papier: Einzelseite, geheftet, wuchernd
+  const extra = Math.min(2, d.hp - 1);             // gestapelte Seiten dahinter
+  for (let i = extra; i >= 1; i--) paintPage(c, i, i, '4', '3', false);
+  const paper = dmg >= 2 ? '8' : dmg === 1 ? '4' : '5';
+  const W_ = d.type === 'W';
+  const edge = W_ ? (frame ? 'a' : '9') : dmg >= 2 ? '7' : dmg === 1 ? '3' : '4';
+  paintPage(c, 0, 0, paper, edge, true);
+  const lineCol = dmg >= 2 ? '7' : '3';
+  if (W_) {                                        // Warnstempel (Dreieck mit !)
+    const tri = ["...9...", "..9b9..", "..9b9..", ".99999.", "9999b99"];
+    const tc = frame ? 'a' : '9';
+    tri.forEach((r, y) => { for (let x = 0; x < 7; x++) if (r[x] !== '.') px(c, 2 + x, y + 1, r[x] === '9' ? tc : 'b'); });
+    paintLines(c, 0, 0, 11, seed, lineCol);
+  } else paintLines(c, 0, 0, 2, seed, lineCol);
+  if (d.type === 'D' || d.type === 'T') {          // Heftklammer(n)
+    hline(c, 2, 1, 3, '2'); if (d.type === 'T') hline(c, 6, 1, 3, '2');
+  }
+  const idCol = W_ ? '9' : d.type === 'D' ? 'd' : d.type === 'T' ? 'f' : '2';
+  drawTextOn(c, d.id, 2, 6, idCol, 1, 'left');
+  if (dmg) paintCracks(c, 0, 0, dmg, seed);
+  return cv;
+}
+
+/* =====================================================================
+   5. HILFSFUNKTIONEN
+   ===================================================================== */
+const rand = (a, b) => a + Math.random() * (b - a);
+const randInt = (a, b) => Math.floor(rand(a, b + 1));
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+function weightedPick(weights) {
+  let sum = 0; for (const k in weights) sum += weights[k];
+  let r = Math.random() * sum;
+  for (const k in weights) { r -= weights[k]; if (r < 0) return k; }
+  return Object.keys(weights)[0];
+}
+function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = randInt(0, i); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+const rectsOverlap = (ax, ay, aw, ah, bx, by, bw, bh) => ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by;
+const pad3 = n => n < 1000 ? ('00' + n).slice(-3) : String(n);
+
+/* =====================================================================
+   6. EINGABE (Tastatur + Maus)
+   ===================================================================== */
+const keys = Object.create(null);
+let pressed = [];
+let mouseX = null, mouseActive = false, mouseDown = false;
+const BLOCK = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space']);
+addEventListener('keydown', e => {
+  if (hub && hub.isModalOpen()) return;
+  if (BLOCK.has(e.code)) e.preventDefault();
+  if (state === STATE.ENTRY) handleNameKey(e);
+  if (!e.repeat) pressed.push(e.code);
+  keys[e.code] = true;
+  Sound.init(); // Audio darf erst nach Nutzeraktion starten
+});
+addEventListener('keyup', e => { keys[e.code] = false; });
+addEventListener('mousemove', e => {
+  const r = canvas.getBoundingClientRect();
+  if (!r.width) return;
+  mouseX = (e.clientX - r.left) * W / r.width;
+  mouseActive = true;
+});
+addEventListener('mousedown', e => {
+  if (e.button !== 0) return;
+  if (hub && (hub.isModalOpen() || (e.target.closest && e.target.closest('.gh-bar')))) return;   // Game Hub bar/dialog
+  pressed.push('Mouse'); mouseDown = true;
+  Sound.init();
+});
+addEventListener('mouseup', e => { if (e.button === 0) mouseDown = false; });
+addEventListener('blur', () => {
+  for (const k in keys) keys[k] = false;
+  mouseDown = false;
+  if (state === STATE.PLAY) setPaused(true);
+});
+const Input = {
+  left:  () => keys.ArrowLeft || keys.KeyA,
+  right: () => keys.ArrowRight || keys.KeyD,
+  fire:  () => keys.Space || mouseDown
+};
+const wasPressed = (...codes) => pressed.some(c => codes.includes(c));
+const CONFIRM = ['Space', 'Enter', 'NumpadEnter', 'Mouse'];
+
+/* =====================================================================
+   7. AUDIO – alles per Web Audio API synthetisiert
+   ===================================================================== */
+const Sound = {
+  ctx: null, master: null, muted: false, noiseBuf: null,
+  init() {
+    if (this.ctx) { if (this.ctx.state === 'suspended') this.ctx.resume(); return; }
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    try {
+      const ctx = this.ctx = new AC();
+      this.master = ctx.createGain();
+      this.master.gain.value = this.muted ? 0 : CFG.MASTER_VOLUME;
+      this.master.connect(ctx.destination);
+      // weißes Rauschen als Basis für Papiergeräusche
+      this.noiseBuf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
+      const d = this.noiseBuf.getChannelData(0);
+      for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    } catch (e) { this.ctx = null; }
+  },
+  tone(f0, f1, dur, type, vol, delay = 0) {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime + delay;
+    const o = this.ctx.createOscillator(), g = this.ctx.createGain();
+    o.type = type; o.frequency.setValueAtTime(f0, t);
+    o.frequency.exponentialRampToValueAtTime(Math.max(1, f1), t + dur);
+    g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    o.connect(g); g.connect(this.master); o.start(t); o.stop(t + dur + 0.02);
+  },
+  noise(dur, vol, fq0, fq1, type = 'lowpass', delay = 0) {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime + delay;
+    const s = this.ctx.createBufferSource(); s.buffer = this.noiseBuf;
+    const f = this.ctx.createBiquadFilter(); f.type = type;
+    f.frequency.setValueAtTime(fq0, t); f.frequency.exponentialRampToValueAtTime(fq1, t + dur);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    s.connect(f); f.connect(g); g.connect(this.master); s.start(t); s.stop(t + dur + 0.02);
+  },
+  arp(list, dur, type, vol, gap) { list.forEach((f, i) => this.tone(f, f * 1.005, dur, type, vol, i * gap)); },
+  paddle()    { this.tone(330, 300, 0.06, 'square', 0.07); },
+  wall()      { this.tone(190, 170, 0.04, 'triangle', 0.08); },
+  paper()     { this.noise(0.07, 0.16, 7000, 2500, 'highpass'); this.tone(620, 520, 0.04, 'square', 0.03); },
+  tear()      { this.noise(0.22, 0.24, 9000, 900, 'bandpass'); this.tone(420, 160, 0.12, 'square', 0.04); },
+  shred()     { this.noise(0.18, 0.2, 2500, 300, 'lowpass'); this.tone(90, 60, 0.15, 'sawtooth', 0.06); },
+  clang()     { this.tone(1250, 1200, 0.18, 'square', 0.04); this.tone(1870, 1850, 0.14, 'triangle', 0.06); },
+  pop()       { this.tone(300, 900, 0.09, 'sine', 0.12); },
+  launch()    { this.tone(500, 1000, 0.08, 'square', 0.06); },
+  stick()     { this.tone(240, 120, 0.1, 'sine', 0.12); },
+  stamp()     { this.tone(160, 60, 0.08, 'square', 0.08); this.noise(0.05, 0.08, 3000, 500); },
+  puGood()    { this.arp([523, 659, 784, 1047, 1319], 0.1, 'sine', 0.12, 0.05); },
+  puBad()     { this.arp([600, 450, 300, 220], 0.12, 'sawtooth', 0.07, 0.07); },
+  wild()      { // "Begegnungs"-Jingle: schnelles Flackern + Aufstieg
+    this.arp([784, 740, 784, 740, 784, 740, 784, 988], 0.05, 'square', 0.07, 0.045);
+    this.arp([392, 494, 587, 784], 0.12, 'triangle', 0.1, 0.09);
+    this.noise(0.25, 0.1, 5000, 400, 'lowpass', 0.36);
+  },
+  tick()      { this.tone(1400, 1400, 0.02, 'square', 0.03); },
+  death()     { this.noise(0.8, 0.35, 3000, 80); this.tone(320, 40, 0.9, 'triangle', 0.2); },
+  extraLife() { this.arp([660, 880, 1320, 1760], 0.09, 'square', 0.07, 0.08); },
+  levelClear(){ this.arp([523, 659, 784, 1047, 784, 1047], 0.14, 'triangle', 0.12, 0.1); },
+  intro()     { this.tone(440, 880, 0.18, 'triangle', 0.12); this.tone(660, 1320, 0.18, 'triangle', 0.1, 0.12); },
+  gameOver()  { this.arp([392, 330, 262, 196], 0.3, 'triangle', 0.14, 0.25); },
+  select()    { this.tone(700, 700, 0.05, 'square', 0.06); },
+  toggleMute() {
+    this.muted = !this.muted;
+    if (this.ctx) this.master.gain.setValueAtTime(this.muted ? 0 : CFG.MASTER_VOLUME, this.ctx.currentTime);
+  }
+};
+
+/* =====================================================================
+   8. SPIELZUSTAND & HIGHSCORE
+   ===================================================================== */
+const STATE = { TITLE: 0, INTRO: 1, PLAY: 2, GAMEOVER: 3, ENTRY: 4, SCORES: 5, ENDING: 6 };
+let state = STATE.TITLE, paused = false, titleT = 0;
+
+/* ---------- Bestenliste (Top 10, localStorage mit Fallback im Speicher) ---------- */
+const SB_KEY = 'itpTheGame.scoreboard', NAME_KEY = 'itpTheGame.lastName';
+const SB_SIZE = 10, NAME_MAX = 8;
+const NAME_CHARS = /^[a-zA-Z0-9äöüÄÖÜ.\-]$/;
+function loadBoard() {
+  try {
+    const a = JSON.parse(localStorage.getItem(SB_KEY) || '[]');
+    if (Array.isArray(a)) return a.filter(e => e && typeof e.score === 'number').slice(0, SB_SIZE).map(e => ({
+      name: String(e.name || '???').toUpperCase().slice(0, NAME_MAX), score: e.score | 0, level: e.level | 0, won: !!e.won
+    }));
+  } catch (e) { /* kein Storage */ }
+  return [];
+}
+function saveBoard() { try { localStorage.setItem(SB_KEY, JSON.stringify(scoreboard)); } catch (e) { /* nur im Speicher */ } }
+function loadLastName() { try { return (localStorage.getItem(NAME_KEY) || '').slice(0, NAME_MAX); } catch (e) { return ''; } }
+function saveLastName(n) { try { localStorage.setItem(NAME_KEY, n); } catch (e) { /* egal */ } }
+let scoreboard = loadBoard();
+const qualifies = score => score > 0 && (scoreboard.length < SB_SIZE || score > scoreboard[scoreboard.length - 1].score);
+const rankFor = score => scoreboard.filter(e => e.score >= score).length + 1;
+function insertScore(entry) {
+  scoreboard.push(entry);
+  scoreboard.sort((a, b) => b.score - a.score);
+  scoreboard = scoreboard.slice(0, SB_SIZE);
+  saveBoard();
+  return scoreboard.indexOf(entry);
+}
+let highscore = scoreboard.length ? scoreboard[0].score : 0;
+
+/* ---------- Game Hub (optional): shared live leaderboard ----------
+   When the game runs inside the Game Hub, the high score list, the HUD/title high score
+   and the game-over rank come from the hub database and update live. Without the hub
+   the local list above is used unchanged. */
+const hub = window.GameHub || null;
+const HUB_NAME_MAX = 16;                       // display length in the pixel font
+const hubDisplayName = n => { n = String(n).toUpperCase(); return [...n].length > HUB_NAME_MAX ? [...n].slice(0, HUB_NAME_MAX - 1).join('') + '.' : n; };
+let hubPlayers = 0, hubMe = null;              // number of players, own standing {rank, score}
+async function refreshHubBoard() {
+  if (!hub) return;
+  try {
+    const d = await hub.fetchLeaderboard({ limit: SB_SIZE });
+    scoreboard = d.top.map(r => ({
+      name: hubDisplayName(r.player), player: r.player, score: r.score | 0,
+      level: (r.details && r.details.level) | 0, won: !!(r.details && r.details.won)
+    }));
+    hubPlayers = d.players;
+    hubMe = d.me ? { rank: d.me.rank, score: d.me.score | 0 } : null;
+    highscore = scoreboard.length ? scoreboard[0].score : 0;
+    // highlight the own entry in the list (best entry of the current player)
+    G.rank = hub.player ? scoreboard.findIndex(e => e.player === hub.player) : -1;
+  } catch (e) { /* hub not reachable: keep what we have */ }
+}
+if (hub) {
+  scoreboard = []; highscore = 0;
+  hub.ready.then(() => { refreshHubBoard(); setTimeout(resize, 0); });
+  hub.started.then(() => { refreshHubBoard(); resize(); });
+  hub.on('score', d => { if (d.game === hub.gameId) refreshHubBoard(); });   // live updates from all PCs
+  hub.on('player', () => refreshHubBoard());
+}
+
+const G = {
+  score: 0, lives: 0, level: 0, nextExtra: 0, serial: 0,
+  paddle: null, balls: [], docs: [], pus: [], shots: [], particles: [], debris: [], floaters: [], rain: [],
+  fx: {}, idleT: 0, spawned: 0, laserCd: 0, lastTick: 0,
+  msg: '', msgT: 0, shake: 0, flash: 0, box: null,
+  clearT: 0, dying: false, respawnT: 0, goTimer: 0,
+  introT: 0, overT: 0, endT: 0, won: false, newRecord: false, approvedT: 0
+};
+
+/* =====================================================================
+   9. SPIELOBJEKTE & MECHANIK
+   ===================================================================== */
+const level = () => LEVELS[G.level];
+const levelNo = () => G.level + 1;
+const spawnCap = () => CFG.SPAWN_CAP_BASE + CFG.SPAWN_CAP_PER_LEVEL * levelNo();
+const idleLimit = () => Math.max(CFG.IDLE_TIME_MIN, CFG.IDLE_TIME - CFG.IDLE_TIME_PER_LEVEL * G.level);
+const prolifChance = () => Math.min(0.9, CFG.PROLIF_CHANCE + CFG.PROLIF_CHANCE_PER_LEVEL * G.level);
+function ballTargetSpeed(b) {
+  let s = Math.min(CFG.BALL_SPEED_MAX, CFG.BALL_SPEED_BASE + CFG.BALL_SPEED_PER_LEVEL * G.level);
+  if (G.fx.slow > 0) s *= CFG.SLOW_MULT;
+  if (G.fx.fast > 0) s *= CFG.FAST_MULT;
+  return s * (1 + b.boost);
+}
+function trayTargetW() {
+  return G.fx.wide > 0 ? CFG.TRAY_W_WIDE : G.fx.small > 0 ? CFG.TRAY_W_SMALL : CFG.TRAY_W;
+}
+
+/* ---------- Dokumente ---------- */
+function nextId() { G.serial++; return 'TP-' + pad3(G.serial); }
+function cellX(col) { return CFG.GRID_X + col * CFG.CELL_W + 1; }
+function cellY(row) { return CFG.GRID_Y + row * CFG.CELL_H + 1; }
+function makeDoc(type, col, row, pop) {
+  const def = CFG.DOCS[type];
+  const d = {
+    type, col, row, x: cellX(col), y: cellY(row), hp: def.hp, max: def.hp,
+    id: type === 'X' ? 'NORM' : nextId(), dead: false, pop: pop ? 0 : -1, hitT: 0, img: null, img2: null
+  };
+  renderDoc(d);
+  return d;
+}
+const destructible = d => d.type !== 'X';
+function cellTaken(col, row) { return G.docs.some(d => d.col === col && d.row === row); }
+
+// Freie Rasterzellen, die weit genug von allen Bällen entfernt sind
+function freeCells() {
+  const out = [], m = CFG.SPAWN_BALL_CLEAR;
+  for (let row = 0; row < CFG.GRID_ROWS; row++) for (let col = 0; col < CFG.GRID_COLS; col++) {
+    if (cellTaken(col, row)) continue;
+    const x = cellX(col), y = cellY(row);
+    if (G.balls.some(b => rectsOverlap(x - m, y - m, CFG.DOC_W + 2 * m, CFG.DOC_H + 2 * m, b.x - BR, b.y - BR, 2 * BR, 2 * BR))) continue;
+    out.push([col, row]);
+  }
+  return out;
+}
+// Erzeugt bis zu n neue Dokumente (Obergrenze pro Level beachten). Rückgabe: Anzahl
+function spawnDocs(n) {
+  n = Math.min(n, spawnCap() - G.spawned);
+  if (n <= 0) return 0;
+  const cells = shuffle(freeCells()).slice(0, n);
+  const weights = CFG.SPAWN_WEIGHTS(G.level);
+  for (const [col, row] of cells) {
+    const d = makeDoc(weightedPick(weights), col, row, true);
+    G.docs.push(d);
+    explosion(d.x + 14, d.y + 7, 10, ['5', 'b', 'e'], 40, 0.35);
+  }
+  G.spawned += cells.length;
+  if (cells.length) Sound.pop();
+  return cells.length;
+}
+
+function hitDoc(d) {
+  if (d.dead) return;
+  d.hitT = 0.1;
+  if (d.type === 'X') {                      // Normdokument: Klong!
+    Sound.clang();
+    explosion(d.x + 14, d.y + 7, 4, ['5', '4'], 30, 0.2);
+    return;
+  }
+  G.idleT = 0;
+  d.hp--;
+  if (d.hp <= 0) { destroyDoc(d, false); return; }
+  addScore(CFG.HIT_SCORE);
+  renderDoc(d);
+  Sound.paper();
+  // eine Seite fällt ab
+  G.debris.push({ img: SPR.sheet, sx: 0, sw: 5, x: d.x + rand(4, 20), y: d.y + 10, vx: rand(-25, 25), vy: rand(-30, 0), g: 60, sway: rand(0, TAU), life: 1.4, max: 1.4 });
+  explosion(d.x + 14, d.y + 7, 4, ['5', '4'], 25, 0.25);
+}
+function destroyDoc(d, shredded) {
+  if (d.dead) return;
+  d.dead = true;
+  G.idleT = 0;
+  addScore(CFG.DOCS[d.type].score);
+  const cx = d.x + 14, cy = d.y + 7;
+  if (shredded) {                             // Schredder: senkrechte Streifen
+    for (let i = 0; i < 4; i++) G.debris.push({ img: d.img, sx: i * 7, sw: 7, x: d.x + i * 7, y: d.y, vx: rand(-6, 6), vy: rand(10, 40), g: 260, life: 0.6, max: 0.6 });
+    Sound.shred();
+  } else {                                    // zerreißen: zwei Hälften fliegen auseinander
+    G.debris.push({ img: d.img, sx: 0, sw: 14, x: d.x, y: d.y, vx: rand(-45, -20), vy: rand(-50, -15), g: 300, life: 0.55, max: 0.55 });
+    G.debris.push({ img: d.img, sx: 14, sw: 14, x: d.x + 14, y: d.y, vx: rand(20, 45), vy: rand(-50, -15), g: 300, life: 0.55, max: 0.55 });
+    Sound.tear();
+  }
+  for (let i = 0; i < 12; i++) addParticle(cx + rand(-10, 10), cy + rand(-5, 5), rand(-60, 60), rand(-70, 10), rand(0.4, 0.9), d.type === 'W' ? ['5', '9', 'a'] : ['5', '4', '3'], 1, 180);
+  addShake(0.6);
+  // Power-Up?
+  if (G.clearT <= 0 && G.pus.length < CFG.PU_MAX && Math.random() < CFG.PU_CHANCE) {
+    const w = {}; for (const k in POWERUPS) w[k] = POWERUPS[k].weight;
+    G.pus.push({ type: weightedPick(w), x: cx, y: cy, t: 0 });
+  }
+  // Wuchernde Prozedur: Nachwuchs
+  if (d.type === 'W' && Math.random() < prolifChance()) {
+    const ws = CFG.PROLIF_COUNT_WEIGHTS;
+    const n = weightedPick({ 1: ws[0], 2: ws[1], 3: ws[2] }) | 0;
+    if (spawnDocs(n) > 0) { showMsg('PROCEDURE SPREADS!', 1.2); }
+  }
+}
+
+/* ---------- Bälle ---------- */
+function newBall(stuckOff) {
+  return { x: G.paddle.x + stuckOff, y: CFG.PADDLE_Y - BR, vx: 0, vy: -1, speed: ballTargetSpeed({ boost: 0 }), boost: 0, stuck: true, off: stuckOff, lost: false, stuckT: 0 };
+}
+function setBallDir(b, angle) { b.vx = Math.sin(angle) * b.speed; b.vy = -Math.cos(angle) * b.speed; }
+function launchBalls() {
+  let any = false;
+  for (const b of G.balls) {
+    if (!b.stuck) continue;
+    const rel = b.off / (G.paddle.w / 2);
+    let a = rel * CFG.BOUNCE_ANGLE * 0.8 * Math.PI / 180;
+    if (Math.abs(rel) < 0.1) a = rand(-0.25, 0.25);
+    b.stuck = false; b.y = CFG.PADDLE_Y - BR - 0.5;
+    setBallDir(b, a);
+    any = true;
+  }
+  if (any) Sound.launch();
+  return any;
+}
+// Ball gleichmäßig auf Sollgeschwindigkeit halten, zu flache Winkel vermeiden
+function normalizeBall(b) {
+  const sp = Math.hypot(b.vx, b.vy) || 1;
+  let vx = b.vx / sp, vy = b.vy / sp;
+  if (Math.abs(vy) < CFG.BALL_MIN_VY) {
+    vy = (vy < 0 ? -1 : 1) * CFG.BALL_MIN_VY;
+    vx = (vx < 0 ? -1 : 1) * Math.sqrt(1 - vy * vy);
+  }
+  b.vx = vx * b.speed; b.vy = vy * b.speed;
+}
+function jitter(b, amt) {   // minimale Winkelstörung gegen Endlosschleifen
+  const a = rand(-amt, amt), cs = Math.cos(a), sn = Math.sin(a);
+  const vx = b.vx * cs - b.vy * sn, vy = b.vx * sn + b.vy * cs;
+  b.vx = vx; b.vy = vy;
+}
+function paddleHit(b) {
+  const p = G.paddle, half = p.w / 2;
+  const rel = clamp((b.x - p.x) / half, -1, 1);
+  const a = rel * CFG.BOUNCE_ANGLE * Math.PI / 180;
+  b.boost = Math.min(CFG.BALL_SPEEDUP_MAX, b.boost + CFG.BALL_SPEEDUP_PER_HIT);
+  b.y = CFG.PADDLE_Y - BR;
+  setBallDir(b, a);
+  if (G.fx.sticky > 0) {                    // Klebeball: haftet am Korb
+    b.stuck = true; b.off = clamp(b.x - p.x, -half + 2, half - 2); b.stuckT = 0;
+    Sound.stick();
+  } else Sound.paddle();
+}
+// Ein Teilschritt (max. CFG.SUBSTEP_PX Weg) mit Wand-, Dokument- und Korbkollision
+function stepBall(b, h) {
+  const px0 = b.x, py0 = b.y;
+  b.x += b.vx * h; b.y += b.vy * h;
+  // Wände
+  if (b.x - BR < CFG.FIELD_L) { b.x = CFG.FIELD_L + BR; b.vx = Math.abs(b.vx); jitter(b, 0.03); Sound.wall(); }
+  else if (b.x + BR > CFG.FIELD_R) { b.x = CFG.FIELD_R - BR; b.vx = -Math.abs(b.vx); jitter(b, 0.03); Sound.wall(); }
+  if (b.y - BR < CFG.FIELD_T) { b.y = CFG.FIELD_T + BR; b.vy = Math.abs(b.vy); jitter(b, 0.03); Sound.wall(); }
+  // Dokumente (AABB, Achse aus der vorherigen Position bestimmt)
+  const l = b.x - BR, r = b.x + BR, t = b.y - BR, bt = b.y + BR;
+  const DW = CFG.DOC_W, DH = CFG.DOC_H;
+  const hitList = [];
+  for (const d of G.docs) {
+    if (d.dead || r <= d.x || l >= d.x + DW || bt <= d.y || t >= d.y + DH) continue;
+    hitList.push(d);
+  }
+  if (hitList.length) {
+    const shred = G.fx.shred > 0;
+    let flipX = false, flipY = false, bounce = false;
+    for (const d of hitList) {
+      if (shred && destructible(d)) { destroyDoc(d, true); continue; }   // Schredder: durchschlagen
+      bounce = true;
+      const wasX = px0 + BR > d.x && px0 - BR < d.x + DW;
+      const wasY = py0 + BR > d.y && py0 - BR < d.y + DH;
+      if (wasX && !wasY) flipY = true;
+      else if (wasY && !wasX) flipX = true;
+      else if (!wasX && !wasY) { flipX = true; flipY = true; }        // exakt auf die Ecke
+      else {                                                          // steckte schon drin
+        const ox = Math.min(r - d.x, d.x + DW - l), oy = Math.min(bt - d.y, d.y + DH - t);
+        if (ox < oy) flipX = true; else flipY = true;
+      }
+      hitDoc(d);
+    }
+    if (bounce) {
+      b.x = px0; b.y = py0;
+      if (flipX) b.vx = -b.vx;
+      if (flipY) b.vy = -b.vy;
+      if (hitList.some(d => d.type === 'X')) jitter(b, 0.05);
+    }
+  }
+  // Ablagekorb (nur von oben)
+  const p = G.paddle, half = p.w / 2;
+  if (b.vy > 0 && py0 + BR <= CFG.PADDLE_Y + 0.01 && b.y + BR >= CFG.PADDLE_Y &&
+      b.x + BR >= p.x - half && b.x - BR <= p.x + half) paddleHit(b);
+  if (b.y - BR > H) b.lost = true;
+}
+function updateBalls(dt) {
+  const p = G.paddle;
+  for (const b of G.balls) {
+    if (b.stuck) {
+      b.off = clamp(b.off, -p.w / 2 + 2, p.w / 2 - 2);
+      b.x = p.x + b.off; b.y = CFG.PADDLE_Y - BR;
+      b.stuckT += dt;
+      continue;
+    }
+    b.speed += (ballTargetSpeed(b) - b.speed) * Math.min(1, dt * 4);
+    normalizeBall(b);
+    const n = Math.max(1, Math.ceil(b.speed * dt / CFG.SUBSTEP_PX));
+    for (let i = 0; i < n && !b.lost && !b.stuck; i++) stepBall(b, dt / n);
+  }
+  G.balls = G.balls.filter(b => !b.lost);
+}
+function multiBall() {
+  launchBalls();
+  const src = G.balls.slice();
+  for (const b of src) {
+    for (const da of [-0.45, 0.45]) {
+      if (G.balls.length >= CFG.MAX_BALLS) return;
+      const nb = Object.assign({}, b);
+      const cs = Math.cos(da), sn = Math.sin(da);
+      nb.vx = b.vx * cs - b.vy * sn; nb.vy = b.vx * sn + b.vy * cs;
+      if (nb.vy > -20 && nb.vy < 20) nb.vy = -40;
+      G.balls.push(nb);
+    }
+  }
+}
+
+/* ---------- Spielerfigur ---------- */
+function newPaddle() { return { x: (CFG.FIELD_L + CFG.FIELD_R) / 2, w: CFG.TRAY_W, vx: 0, walkT: 0 }; }
+function updatePaddle(dt) {
+  const p = G.paddle;
+  p.w += (trayTargetW() - p.w) * Math.min(1, dt * 10);
+  const half = p.w / 2, oldX = p.x;
+  let dir = 0;
+  if (Input.left()) dir -= 1;
+  if (Input.right()) dir += 1;
+  if (dir) { mouseActive = false; p.x += dir * CFG.PADDLE_SPEED * dt; }
+  else if (mouseActive && mouseX !== null) {
+    const m = CFG.MOUSE_SPEED * dt;
+    p.x += clamp(mouseX - p.x, -m, m);
+  }
+  p.x = clamp(p.x, CFG.FIELD_L + half, CFG.FIELD_R - half);
+  p.vx = (p.x - oldX) / dt;
+  if (Math.abs(p.vx) > 5) p.walkT += dt;
+}
+
+/* ---------- Power-Ups ---------- */
+function updatePowerups(dt) {
+  const p = G.paddle, half = p.w / 2;
+  for (const u of G.pus) {
+    u.y += CFG.PU_FALL * dt; u.t += dt;
+    if (!G.dying && rectsOverlap(u.x - 5, u.y - 5, 11, 11, p.x - half, CFG.PADDLE_Y, p.w, 16)) { u.got = true; applyPowerup(u.type, u.x, u.y); }
+  }
+  G.pus = G.pus.filter(u => !u.got && u.y < H + 8);
+  for (const k of TIMED_PU) {
+    if (G.fx[k] > 0) { G.fx[k] -= dt; if (G.fx[k] <= 0) G.fx[k] = 0; }
+  }
+}
+function applyPowerup(type, x, y) {
+  const def = POWERUPS[type];
+  if (def.time) {
+    G.fx[type] = def.time;
+    if (PU_OPPOSITE[type]) G.fx[PU_OPPOSITE[type]] = 0;
+  }
+  if (type === 'multi') multiBall();
+  if (type === 'life') { G.lives = Math.min(CFG.MAX_LIVES, G.lives + 1); Sound.extraLife(); }
+  else if (def.good) Sound.puGood(); else Sound.puBad();
+  explosion(x, y, 18, def.good ? ['5', 'e', 'd'] : ['5', '9', 'a'], 45, 0.45);
+  showMsg(def.name + '!', 1.3);
+}
+
+/* ---------- Stempel-Laser "APPROVED" ---------- */
+function updateShots(dt) {
+  const p = G.paddle;
+  G.laserCd -= dt;
+  if (G.approvedT > 0) G.approvedT -= dt;
+  if (G.fx.laser > 0 && !G.dying && G.clearT <= 0 && Input.fire() && G.laserCd <= 0 && !G.balls.some(b => b.stuck)) {
+    const half = Math.round(p.w / 2);
+    for (const sx of [p.x - half + 2, p.x + half - 2]) G.shots.push({ x: sx, y: CFG.PADDLE_Y - 3 });
+    G.laserCd = CFG.LASER_COOLDOWN;
+    Sound.stamp();
+  }
+  for (const s of G.shots) {
+    s.y -= CFG.LASER_SPEED * dt;
+    if (s.y < CFG.FIELD_T) { s.dead = true; continue; }
+    for (const d of G.docs) {
+      if (d.dead || !rectsOverlap(s.x - 1, s.y - 2, 3, 5, d.x, d.y, CFG.DOC_W, CFG.DOC_H)) continue;
+      s.dead = true;
+      hitDoc(d);
+      if (d.type !== 'X' && G.approvedT <= 0) { G.floaters.push({ text: 'APPROVED', x: s.x, y: d.y + 4, t: 0.7, col: 'c' }); G.approvedT = 0.3; }
+      break;
+    }
+  }
+  G.shots = G.shots.filter(s => !s.dead);
+}
+
+/* ---------- Partikel & Effekte ---------- */
+function addParticle(x, y, vx, vy, life, colors, size = 1, g = 0) {
+  if (G.particles.length >= CFG.MAX_PARTICLES) return;
+  G.particles.push({ x, y, vx, vy, life, max: life, colors, size, g });
+}
+function explosion(x, y, n, colors, speed, life) {
+  for (let i = 0; i < n; i++) {
+    const a = rand(0, TAU), sp = rand(0.2, 1) * speed;
+    addParticle(x, y, Math.cos(a) * sp, Math.sin(a) * sp, rand(0.4, 1) * life, colors, Math.random() < 0.2 ? 2 : 1);
+  }
+}
+function addShake(v) { G.shake = Math.min(CFG.SHAKE_MAX, G.shake + v * CFG.SHAKE_SCALE); }
+function showMsg(t, dur) { G.msg = t; G.msgT = dur; }
+function showBox(text, dur = 2.6) { G.box = { text, t: 0, dur }; }
+function addScore(n) {
+  G.score += n;
+  while (G.score >= G.nextExtra) {
+    G.lives = Math.min(CFG.MAX_LIVES, G.lives + 1); G.nextExtra += CFG.EXTRA_LIFE_EVERY;
+    Sound.extraLife(); showMsg('EXTRA TESTER!', 1.5);
+  }
+}
+function updateEffects(dt) {
+  for (const p of G.particles) {
+    p.x += p.vx * dt; p.y += p.vy * dt; p.vy += p.g * dt; p.life -= dt;
+    const d = Math.exp(-1.5 * dt); p.vx *= d; if (!p.g) p.vy *= d;
+  }
+  G.particles = G.particles.filter(p => p.life > 0 && p.y < H + 4);
+  for (const d of G.debris) {
+    d.x += d.vx * dt; d.y += d.vy * dt; d.vy += d.g * dt; d.life -= dt;
+    if (d.sway !== undefined) { d.sway += dt * 5; d.vx = Math.sin(d.sway) * 30; d.vy = Math.min(d.vy, 40); }
+  }
+  G.debris = G.debris.filter(d => d.life > 0 && d.y < H + 4);
+  for (const f of G.floaters) { f.y -= 18 * dt; f.t -= dt; }
+  G.floaters = G.floaters.filter(f => f.t > 0);
+  for (const d of G.docs) {
+    if (d.pop >= 0) { d.pop += dt; if (d.pop >= CFG.POP_TIME) d.pop = -1; }
+    if (d.hitT > 0) d.hitT -= dt;
+  }
+  G.shake = Math.max(0, G.shake - CFG.SHAKE_DECAY * dt);
+  if (G.msgT > 0) G.msgT -= dt;
+  if (G.flash > 0) G.flash -= dt;
+  if (G.box) { G.box.t += dt; if (G.box.t > G.box.dur) G.box = null; }
+}
+
+/* ---------- Papierregen im Titel ---------- */
+function makeRain() {
+  G.rain = [];
+  const types = ['S', 'S', 'S', 'D', 'T', 'W', 'O'];
+  for (let i = 0; i < 9; i++) {
+    const d = { type: types[randInt(0, types.length - 1)], id: 'TP-' + pad3(randInt(1, 999)), hp: 1, max: 1 };
+    d.hp = d.max = CFG.DOCS[d.type].hp;
+    renderDoc(d);
+    G.rain.push({ img: d.img, x: rand(0, W - 28), y: rand(-20, H), vy: rand(7, 16) });
+  }
+}
+function updateRain(dt) {
+  for (const r of G.rain) { r.y += r.vy * dt; if (r.y > H) { r.y = -16; r.x = rand(0, W - 28); } }
+}
+
+/* =====================================================================
+   10. ABLAUF (Level, Leben, Zustände) & UPDATE mit festem Zeitschritt
+   ===================================================================== */
+function startGame() {
+  Object.assign(G, {
+    score: 0, lives: CFG.START_LIVES, nextExtra: CFG.EXTRA_LIFE_EVERY, serial: 0,
+    particles: [], debris: [], floaters: [], won: false, newRecord: false, rank: -1
+  });
+  startLevel(clamp(CFG.START_LEVEL, 1, LEVELS.length) - 1);
+}
+function startLevel(i) {
+  G.level = i;
+  G.docs = [];
+  level().map.forEach((r, row) => {
+    for (let col = 0; col < r.length && col < CFG.GRID_COLS; col++) if (CFG.DOCS[r[col]]) G.docs.push(makeDoc(r[col], col, row, false));
+  });
+  resetRound();
+  G.spawned = 0; G.clearT = 0; G.box = null; G.msgT = 0; G.flash = 0;
+  state = STATE.INTRO; G.introT = 0; paused = false;
+  Sound.intro();
+}
+// neuer Ball am Korb, Effekte zurücksetzen (Levelstart oder nach Ballverlust)
+function resetRound() {
+  G.paddle = G.paddle || newPaddle();
+  G.paddle.w = CFG.TRAY_W;
+  G.fx = {}; for (const k of TIMED_PU) G.fx[k] = 0;
+  G.balls = [newBall(rand(-4, 4))];
+  G.pus = []; G.shots = []; G.idleT = 0; G.dying = false;
+}
+function loseLife() {
+  G.lives--;
+  G.dying = true; G.respawnT = 1.6;
+  G.pus = []; G.shots = [];
+  for (const k of TIMED_PU) G.fx[k] = 0;
+  const p = G.paddle;
+  explosion(p.x, CFG.PADDLE_Y + 6, 30, ['5', '4', '3', '2'], 60, 0.9);
+  addShake(CFG.SHAKE_MAX);
+  Sound.death();
+  showMsg(G.lives > 0 ? 'TEST FAILED!' : 'ALL TESTERS GONE!', 1.5);
+}
+function levelCleared() {
+  G.clearT = 2.4;
+  const bonus = CFG.LEVEL_BONUS * levelNo();
+  addScore(bonus);
+  for (const b of G.balls) explosion(b.x, b.y, 10, ['5', 'b'], 40, 0.4);
+  G.balls = []; G.pus = []; G.shots = []; G.box = null;
+  showMsg('PROCEDURES PASSED!  +' + bonus, 2.2);
+  Sound.levelClear();
+}
+function endGame() {
+  state = STATE.GAMEOVER; G.overT = 0;
+  finishRun();
+  Sound.gameOver();
+}
+function finishRun() {
+  G.newRecord = G.score > highscore;
+  G.rank = -1;
+  if (hub) {
+    // name was entered before the start; the score goes straight into the hub database
+    G.qualifies = false;
+    G.submit = null;
+    if (G.score > 0) {
+      G.submit = { pending: true };
+      hub.submitScore({ score: G.score, details: { level: levelNo(), won: G.won } })
+        .then(r => { G.submit = r; return refreshHubBoard(); });
+    }
+    return;
+  }
+  if (G.newRecord) highscore = G.score;
+  G.qualifies = qualifies(G.score);
+  G.name = loadLastName();
+}
+// Game Hub: result of the submission (game over and ending screen)
+function drawSubmit(y) {
+  if (!hub || !G.submit) return;
+  const r = G.submit;
+  if (r.pending) drawText('SUBMITTING SCORE ...', W / 2, y, '4', 1, 'center');
+  else if (r.ok) drawText('RANK ' + r.rank + ' OF ' + r.players + (r.personalBest ? ' - PERSONAL BEST!' : ''), W / 2, y, 'b', 1, 'center', '1');
+  else if (r.queued) drawText('OFFLINE - SCORE WILL BE SENT LATER', W / 2, y, '4', 1, 'center');
+  else drawText('SCORE NOT SAVED', W / 2, y, '9', 1, 'center');
+}
+function startEnding() {
+  state = STATE.ENDING; G.endT = 0; G.won = true;
+  G.endBonus = G.lives * CFG.WIN_LIFE_BONUS;
+  addScore(G.endBonus);
+  G.box = null; G.endPhase = 0;
+  finishRun();
+}
+function leaveEnding() {
+  if (G.qualifies) { state = STATE.ENTRY; G.overT = 0; } else showScores(false);
+}
+function showScores(fromTitle) { state = STATE.SCORES; G.overT = 0; G.fromTitle = fromTitle; if (!fromTitle) Sound.select(); }
+function toTitle() { state = STATE.TITLE; titleT = 0; G.box = null; makeRain(); }
+// Namenseingabe: direkt über keydown, damit Buchstaben als Text ankommen
+function handleNameKey(e) {
+  if (e.repeat || G.overT < 0.6) return;
+  if (e.key === 'Backspace') { e.preventDefault(); G.name = G.name.slice(0, -1); }
+  else if (e.key === 'Enter') confirmName();
+  else if (NAME_CHARS.test(e.key) && G.name.length < NAME_MAX) { G.name += e.key.toUpperCase(); Sound.select(); }
+}
+function confirmName() {
+  const name = G.name.trim() || '???';
+  saveLastName(name);
+  G.rank = insertScore({ name, score: G.score, level: levelNo(), won: G.won });
+  highscore = scoreboard[0].score;
+  Sound.extraLife();
+  showScores(false);
+}
+function setPaused(p) { paused = p; }
+
+function update(dt) {
+  updateEffects(dt);
+  if (state === STATE.TITLE) {
+    titleT += dt; updateRain(dt);
+    if (titleT > 16) showScores(true);          // Attract-Modus: Bestenliste einblenden
+  } else if (state === STATE.INTRO) {
+    G.introT += dt;
+    if (G.introT > 3) state = STATE.PLAY;
+  } else if (state === STATE.PLAY) updatePlay(dt);
+  else if (state === STATE.ENDING) updateEnding(dt);
+  else {
+    G.overT += dt;
+    if (state === STATE.SCORES && G.fromTitle) updateRain(dt);
+    if (state === STATE.GAMEOVER && G.qualifies && G.overT > 3) { state = STATE.ENTRY; G.overT = 0; }
+    else if (state === STATE.SCORES && G.fromTitle && G.overT > 10) toTitle();
+  }
+}
+function updatePlay(dt) {
+  updatePaddle(dt);
+  if (G.clearT > 0) {                              // Level geschafft: kurz feiern
+    G.clearT -= dt;
+    if (G.clearT <= 0) { if (G.level + 1 < LEVELS.length) startLevel(G.level + 1); else startEnding(); }
+    return;
+  }
+  if (G.dying) {                                   // Ball verloren: kurze Pause, dann neuer Ball
+    G.respawnT -= dt;
+    if (G.respawnT <= 0) { if (G.lives > 0) resetRound(); else endGame(); }
+    return;
+  }
+  if (G.launchRequest) launchBalls();
+  updateBalls(dt);
+  updateShots(dt);
+  updatePowerups(dt);
+  // "A wild ITP appears!" – wer trödelt, bekommt neue Prozeduren
+  if (spawnCap() - G.spawned > 0) {
+    G.idleT += dt;
+    const left = idleLimit() - G.idleT;
+    if (left < 3 && Math.floor(left * 2) !== G.lastTick) { G.lastTick = Math.floor(left * 2); if (left > 0) Sound.tick(); }
+    if (G.idleT >= idleLimit()) {
+      G.idleT = 0;
+      if (spawnDocs(randInt(CFG.IDLE_SPAWN_MIN, CFG.IDLE_SPAWN_MAX)) > 0) {
+        showBox('A WILD ITP APPEARS!');
+        G.flash = 0.15; addShake(2);
+        Sound.wild();
+      }
+    }
+  } else G.idleT = 0;
+  G.docs = G.docs.filter(d => !d.dead);
+  if (!G.docs.some(destructible)) levelCleared();
+  else if (G.balls.length === 0) loseLife();
+}
+function updateEnding(dt) {
+  G.endT += dt;
+  updateRain(dt);
+  // Pointe: Es kommt doch noch eine Prozedur
+  if (G.endPhase === 0 && G.endT > 4.5) { G.endPhase = 1; G.endDoc = { y: -20 }; Sound.pop(); }
+  if (G.endPhase >= 1 && G.endDoc.y < 106) G.endDoc.y = Math.min(106, G.endDoc.y + 90 * dt);
+  if (G.endPhase === 1 && G.endT > 6) {
+    G.endPhase = 2;
+    showBox('A WILD ITP APPEARS!', 99);
+    G.flash = 0.15; addShake(2); Sound.wild();
+  }
+}
+
+/* ---------- Eingaben, die einmal pro Frame ausgewertet werden ---------- */
+function handleFrameInput() {
+  G.launchRequest = false;
+  if (state !== STATE.ENTRY && wasPressed('KeyM')) Sound.toggleMute();
+  if (state === STATE.TITLE) {
+    if (wasPressed('KeyH')) showScores(true);
+    else if (titleT > 0.3 && wasPressed(...CONFIRM)) startGame();
+  } else if (state === STATE.INTRO) {
+    if (G.introT > 0.6 && wasPressed(...CONFIRM)) state = STATE.PLAY;
+  } else if (state === STATE.PLAY) {
+    if (wasPressed('KeyP', 'Escape')) setPaused(!paused);
+    else if (paused && wasPressed('Mouse')) setPaused(false);
+    else if (!paused && wasPressed('Space', 'Mouse')) G.launchRequest = true;
+  } else if (state === STATE.GAMEOVER) {
+    if (G.overT > 1.5 && wasPressed(...CONFIRM, 'Escape')) {
+      if (G.qualifies) { state = STATE.ENTRY; G.overT = 0; } else showScores(false);
+    }
+  } else if (state === STATE.ENDING) {
+    if (G.endT > 9 && wasPressed(...CONFIRM, 'Escape')) leaveEnding();
+  } else if (state === STATE.SCORES) {
+    if (G.overT > 0.4 && wasPressed(...CONFIRM, 'Escape', 'KeyH')) toTitle();
+  }
+  pressed = [];
+}
+
+/* =====================================================================
+   11. RENDERING
+   ===================================================================== */
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+ctx.imageSmoothingEnabled = false;
+function resize() {
+  // ganzzahlige Skalierung in echten Gerätepixeln
+  const dpr = window.devicePixelRatio || 1;
+  const bar = document.querySelector('.gh-bar');            // Game Hub bar on top, if present
+  const availH = innerHeight - (bar ? bar.offsetHeight : 0);
+  const s = Math.max(1, Math.floor(Math.min(innerWidth * dpr / W, availH * dpr / H)));
+  canvas.style.width = (W * s / dpr) + 'px';
+  canvas.style.height = (H * s / dpr) + 'px';
+}
+addEventListener('resize', resize);
+
+// Pixel-Schrift. color: Paletten-Ziffer oder Array mit 5 Ziffern (Farbe je Zeile)
+function textWidth(str, scale = 1) { return String(str).length * 4 * scale - scale; }
+function drawTextOn(c, str, x, y, color, scale = 1, align = 'left', shadow = null) {
+  str = String(str).toUpperCase();
+  if (shadow) drawTextOn(c, str, x + scale, y + scale, shadow, scale, align);
+  const w = textWidth(str, scale);
+  if (align === 'center') x = Math.round(x - w / 2);
+  else if (align === 'right') x = x - w;
+  for (let i = 0; i < str.length; i++) {
+    const g = FONT[str[i]] || FONT['?'];
+    for (let r = 0; r < 5; r++) {
+      c.fillStyle = C(Array.isArray(color) ? color[r] : color);
+      for (let k = 0; k < 3; k++) if (g[r * 3 + k] === '1') c.fillRect(x + i * 4 * scale + k * scale, y + r * scale, scale, scale);
+    }
+  }
+}
+const drawText = (...a) => drawTextOn(ctx, ...a);
+const GRAD = ['b', 'b', 'a', 'a', '9'];
+const blink = (t, hz = 2) => Math.floor(t * hz) % 2 === 0;
+
+// Hintergrund: Büroboden mit Punktraster + Wände (einmal vorgerendert)
+let BG = null;
+function buildBackground() {
+  BG = document.createElement('canvas'); BG.width = W; BG.height = H;
+  const c = BG.getContext('2d');
+  c.fillStyle = C('0'); c.fillRect(0, 0, W, H);
+  c.fillStyle = C('1');
+  for (let y = CFG.FIELD_T + 5; y < H; y += 10) for (let x = CFG.FIELD_L + 5; x < CFG.FIELD_R; x += 10) c.fillRect(x, y, 1, 1);
+  const wall = (x, y, w, h) => { c.fillStyle = C('2'); c.fillRect(x, y, w, h); };
+  wall(CFG.FIELD_L - 4, CFG.FIELD_T - 4, 4, H);          // links
+  wall(CFG.FIELD_R, CFG.FIELD_T - 4, 4, H);              // rechts
+  wall(CFG.FIELD_L - 4, CFG.FIELD_T - 4, CFG.FIELD_R - CFG.FIELD_L + 8, 4); // oben
+  c.fillStyle = C('3');
+  c.fillRect(CFG.FIELD_L - 1, CFG.FIELD_T - 1, 1, H); c.fillRect(CFG.FIELD_R, CFG.FIELD_T - 1, 1, H);
+  c.fillRect(CFG.FIELD_L - 1, CFG.FIELD_T - 1, CFG.FIELD_R - CFG.FIELD_L + 2, 1);
+  // Nieten in der Wand
+  c.fillStyle = C('1');
+  for (let y = CFG.FIELD_T + 8; y < H; y += 24) { c.fillRect(CFG.FIELD_L - 3, y, 2, 2); c.fillRect(CFG.FIELD_R + 1, y, 2, 2); }
+}
+
+function drawDocs(t) {
+  for (const d of G.docs) {
+    const img = d.type === 'W' && Math.floor(t * 3) % 2 ? d.img2 : d.img;
+    const jy = d.hitT > 0 ? -1 : 0;
+    if (d.pop >= 0) {                     // "Plopp": wächst mit kleinem Überschwinger
+      const k = d.pop / CFG.POP_TIME;
+      const s = k < 0.7 ? (k / 0.7) * 1.25 : 1.25 - (k - 0.7) / 0.3 * 0.25;
+      const dw = Math.max(1, Math.round(CFG.DOC_W * s)), dh = Math.max(1, Math.round(CFG.DOC_H * s));
+      ctx.drawImage(img, Math.round(d.x + CFG.DOC_W / 2 - dw / 2), Math.round(d.y + CFG.DOC_H / 2 - dh / 2), dw, dh);
+    } else ctx.drawImage(img, d.x, d.y + jy);
+  }
+}
+function drawDebris() {
+  for (const d of G.debris) {
+    if (d.life < d.max * 0.3 && Math.floor(d.life * 20) % 2) continue;
+    ctx.drawImage(d.img, d.sx, 0, d.sw, d.img.height, Math.round(d.x), Math.round(d.y), d.sw, d.img.height);
+  }
+}
+function drawPowerups() {
+  for (const u of G.pus) {
+    const def = POWERUPS[u.type], x = Math.round(u.x) - 6, y = Math.round(u.y) - 6;
+    const fl = Math.floor(u.t * 6) % 2;
+    ctx.fillStyle = C('1'); ctx.fillRect(x + 1, y + 1, 11, 11);
+    ctx.fillStyle = C(def.good ? (fl ? 'e' : 'd') : (fl ? '9' : 'a'));
+    ctx.fillRect(x + 1, y, 11, 1); ctx.fillRect(x + 1, y + 12, 11, 1); ctx.fillRect(x, y + 1, 1, 11); ctx.fillRect(x + 12, y + 1, 1, 11);
+    ctx.drawImage(SPR.pu[u.type], x + 2, y + 2);
+  }
+}
+function drawShots() { for (const s of G.shots) ctx.drawImage(SPR.stamp, Math.round(s.x) - 1, Math.round(s.y) - 2); }
+function drawParticles() {
+  for (const p of G.particles) {
+    const k = 1 - p.life / p.max;
+    ctx.fillStyle = C(p.colors[Math.min(p.colors.length - 1, Math.floor(k * p.colors.length))]);
+    ctx.fillRect(Math.round(p.x), Math.round(p.y), p.size, p.size);
+  }
+}
+function drawPaddle() {
+  const p = G.paddle;
+  if (G.dying && Math.floor(G.respawnT * 8) % 2) return;
+  const w = Math.round(p.w), x0 = Math.round(p.x - w / 2), y0 = CFG.PADDLE_Y;
+  const walking = Math.abs(p.vx) > 5 && Math.floor(p.walkT * 10) % 2;
+  ctx.drawImage(walking ? SPR.testerB : SPR.testerA, Math.round(p.x) - 4, y0 + 4);
+  // Ablagekorb
+  const rim = G.fx.sticky > 0 ? 'c' : G.fx.small > 0 ? 'a' : '4';
+  ctx.fillStyle = C(rim); ctx.fillRect(x0, y0, w, 1); ctx.fillRect(x0, y0 + 1, 1, 2); ctx.fillRect(x0 + w - 1, y0 + 1, 1, 2);
+  ctx.fillStyle = C('3'); ctx.fillRect(x0 + 1, y0 + 1, w - 2, 2);
+  ctx.fillStyle = C('5'); for (let x = x0 + 3; x < x0 + w - 4; x += 5) ctx.fillRect(x, y0 + 1, 3, 1); // Papiere im Korb
+  ctx.fillStyle = C('2'); ctx.fillRect(x0 + 1, y0 + 3, w - 2, 1);
+  if (G.fx.laser > 0) {                     // Stempel an beiden Enden
+    ctx.fillStyle = C('9'); ctx.fillRect(x0 + 1, y0 - 2, 3, 2); ctx.fillRect(x0 + w - 4, y0 - 2, 3, 2);
+    ctx.fillStyle = C('7'); ctx.fillRect(x0 + 2, y0 - 4, 1, 2); ctx.fillRect(x0 + w - 3, y0 - 4, 1, 2);
+  }
+}
+function drawBalls() {
+  const img = G.fx.shred > 0 ? SPR.ballShred : SPR.ball;
+  for (const b of G.balls) ctx.drawImage(img, Math.round(b.x - BR), Math.round(b.y - BR));
+}
+function drawFloaters() {
+  for (const f of G.floaters) if (f.t > 0.2 || blink(f.t, 10)) drawText(f.text, f.x, Math.round(f.y), f.col, 1, 'center', '1');
+}
+// klassische Pixel-Textbox mit Schreibmaschinen-Effekt
+function drawBox(y = 184) {
+  const b = G.box;
+  if (!b) return;
+  const x0 = 48, w = W - 96, h = 22;
+  ctx.fillStyle = C('5'); ctx.fillRect(x0, y, w, h);
+  ctx.fillStyle = C('0'); ctx.fillRect(x0 + 1, y + 1, w - 2, h - 2);
+  ctx.fillStyle = C('5'); ctx.fillRect(x0 + 2, y + 2, w - 4, h - 4);
+  ctx.fillStyle = C('1'); ctx.fillRect(x0 + 3, y + 3, w - 6, h - 6);
+  const n = Math.min(b.text.length, Math.floor(b.t * 30));
+  drawText(b.text.slice(0, n), x0 + 9, y + 9, '5');
+  if (n === b.text.length && blink(b.t, 3)) {      // Weiter-Pfeil
+    ctx.fillStyle = C('b'); ctx.fillRect(x0 + w - 12, y + 10, 5, 1); ctx.fillRect(x0 + w - 11, y + 11, 3, 1); ctx.fillRect(x0 + w - 10, y + 12, 1, 1);
+  }
+}
+function drawHUD() {
+  drawText(String(G.score).padStart(6, '0'), 4, 2, '5', 1, 'left', '1');
+  drawText('HI ' + Math.max(highscore, G.score), W / 2, 2, '3', 1, 'center');
+  drawText('LEVEL ' + String(levelNo()).padStart(2, '0'), W - 4, 2, 'e', 1, 'right', '1');
+  // Leben
+  const shown = Math.min(G.lives, 5);
+  for (let i = 0; i < shown; i++) ctx.drawImage(SPR.mini, 4 + i * 9, 10);
+  if (G.lives > 5) drawText('+' + (G.lives - 5), 4 + 5 * 9, 11, '4');
+  drawText(level().name, W / 2, 11, '4', 1, 'center');
+  // Trödel-Warnung
+  const ratio = G.idleT / idleLimit();
+  if (state === STATE.PLAY && !G.dying && G.clearT <= 0 && spawnCap() > G.spawned && ratio > CFG.IDLE_WARN) {
+    const hot = ratio > 0.85;
+    if (!hot || blink(G.idleT, 4)) drawText('ITP', 66, 11, hot ? '9' : 'a');
+    ctx.fillStyle = C('1'); ctx.fillRect(80, 13, 20, 2);
+    ctx.fillStyle = C(hot ? '9' : 'a'); ctx.fillRect(80, 13, Math.ceil(20 * Math.min(1, ratio)), 2);
+  }
+  // aktive Power-Ups mit Restzeit (von rechts)
+  let x = W - 4;
+  for (const k of TIMED_PU) {
+    const t = G.fx[k];
+    if (!(t > 0)) continue;
+    x -= 13;
+    if (t > 2 || blink(t, 6)) ctx.drawImage(SPR.pu[k], x, 9);
+    const hgt = Math.ceil(9 * t / POWERUPS[k].time);
+    ctx.fillStyle = C('1'); ctx.fillRect(x + 10, 9, 2, 9);
+    ctx.fillStyle = C(POWERUPS[k].good ? 'c' : '9'); ctx.fillRect(x + 10, 18 - hgt, 2, hgt);
+  }
+  if (Sound.muted) drawText('SOUND OFF', W - 12, H - 8, '3', 1, 'right');
+  if (G.msgT > 0 && Math.floor(G.msgT * 6) % 2 === 0) {
+    const sc = textWidth(G.msg, 2) > W - 24 ? 1 : 2;
+    drawText(G.msg, W / 2, 160, 'b', sc, 'center', '1');
+  }
+  if (G.balls.some(b => b.stuck) && !G.dying && G.clearT <= 0 && !paused && blink(titleT2(), 2))
+    drawText('SPACE / CLICK: LAUNCH', W / 2, 196, '4', 1, 'center', '1');
+}
+const titleT2 = () => performance.now() / 1000;
+function drawPause() {
+  ctx.globalAlpha = 0.6; ctx.fillStyle = C('0'); ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1;
+  drawText('PAUSE', W / 2, 96, 'b', 3, 'center', '1');
+  drawText('COFFEE IS GETTING COLD ...', W / 2, 120, 'e', 1, 'center');
+  drawText('P/ESC: RESUME   M: SOUND', W / 2, 132, '4', 1, 'center');
+}
+function drawRain() {
+  ctx.globalAlpha = 0.2;
+  for (const r of G.rain) ctx.drawImage(r.img, Math.round(r.x), Math.round(r.y));
+  ctx.globalAlpha = 1;
+}
+
+// Beispiel-Dokumente für Titel-Legende
+let LEGEND = null;
+function buildLegend() {
+  const mk = (type, id, hp) => { const d = { type, id, hp: hp || CFG.DOCS[type].hp, max: CFG.DOCS[type].hp }; renderDoc(d); return d; };
+  LEGEND = [
+    [mk('S', 'TP-001'), 'PAGE', '1 HIT', '4'],
+    [mk('T', 'TP-042'), 'STAPLED', '2-4 HITS', '4'],
+    [mk('W', 'TP-666'), 'SPREADING', 'MULTIPLIES!', '9'],
+    [mk('X', 'NORM'), 'STANDARD', 'UNBREAKABLE', '3']
+  ];
+}
+function drawTitle() {
+  drawRain();
+  drawText('ITP', W / 2 + 2, 10, '2', 7, 'center');   // flacher Schatten
+  drawText('ITP', W / 2, 8, GRAD, 7, 'center');
+  drawText('- THE GAME -', W / 2, 48, '5', 2, 'center', '1');
+  const sub = 'INFINITE TEST PROCEDURES', sx = Math.round(W / 2 - textWidth(sub) / 2);
+  drawText(sub, sx, 64, 'e');
+  for (const i of [0, 9, 14]) drawText(sub[i], sx + i * 4, 64, 'b');   // I-T-P hervorheben
+  const page = Math.floor(titleT / 6) % 2;
+  if (page === 0) {                                 // Dokument-Legende
+    LEGEND.forEach(([d, a, b, col], i) => {
+      const cx = 46 + i * 76;
+      ctx.drawImage(d.type === 'W' && blink(titleT, 3) ? d.img2 : d.img, cx - 14, 82);
+      drawText(a, cx, 102, '5', 1, 'center');
+      drawText(b, cx, 110, col, 1, 'center');
+    });
+    drawText("DON'T DAWDLE - OR A WILD ITP APPEARS!", W / 2, 126, 'a', 1, 'center', '1');
+  } else {                                          // Power-Up-Legende
+    drawText('OFFICE SUPPLIES', W / 2, 78, 'b', 1, 'center', '1');
+    Object.keys(POWERUPS).forEach((k, i) => {
+      const x = 14 + (i % 3) * 102, y = 90 + Math.floor(i / 3) * 14;
+      ctx.drawImage(SPR.pu[k], x, y - 2);
+      drawText(POWERUPS[k].name, x + 13, y, POWERUPS[k].good ? '4' : '9');
+    });
+  }
+  if (blink(titleT)) drawText('SPACE OR ENTER: START', W / 2, 146, 'b', 1, 'center', '1');
+  drawText('HIGH SCORE ' + highscore, W / 2, 158, 'e', 1, 'center');
+  drawText('ARROWS/A-D/MOUSE: MOVE', W / 2, 176, '3', 1, 'center');
+  drawText('SPACE/CLICK: LAUNCH + STAMP', W / 2, 185, '3', 1, 'center');
+  drawText('P/ESC: PAUSE   M: SOUND ON/OFF', W / 2, 194, '3', 1, 'center');
+  drawText('H: HIGH SCORES', W / 2, 203, '3', 1, 'center');
+  if (Sound.muted) drawText('SOUND OFF', W - 4, H - 9, '9', 1, 'right');
+}
+function drawIntro() {
+  const L = level();
+  drawText('LEVEL ' + String(levelNo()).padStart(2, '0') + ' / ' + LEVELS.length, W / 2, 56, '4', 2, 'center', '1');
+  const sc = textWidth(L.name, 3) > W - 16 ? 2 : 3;
+  drawText(L.name, W / 2, 82, GRAD, sc, 'center', '1');
+  drawText(L.motto, W / 2, 112, 'e', 1, 'center');
+  drawText('OPEN PROCEDURES: ' + G.docs.filter(destructible).length, W / 2, 130, '3', 1, 'center');
+  if (L.hint) drawText(L.hint, W / 2, 146, 'a', 1, 'center', '1');
+  if (blink(G.introT, 3)) drawText('GET READY', W / 2, 172, 'b', 2, 'center', '1');
+}
+function drawGameOver() {
+  drawText('GAME OVER', W / 2, 52, ['9', '9', 'a', 'a', 'b'], 3, 'center', '1');
+  drawText('THE PROCEDURES WON.', W / 2, 78, '4', 1, 'center');
+  drawText('SCORE ' + G.score, W / 2, 96, '5', 2, 'center', '1');
+  drawText('HIGH SCORE ' + highscore, W / 2, 116, 'e', 1, 'center');
+  drawText('LEVEL ' + levelNo() + ': ' + level().name, W / 2, 126, '4', 1, 'center');
+  if (G.newRecord && Math.floor(G.overT * 4) % 2 === 0) drawText('NEW RECORD!', W / 2, 142, 'b', 2, 'center', '1');
+  drawSubmit(160);
+  if (G.qualifies) drawText('YOU MADE THE HIGH SCORE LIST!', W / 2, 176, 'e', 1, 'center');
+  else if (G.overT > 1.5) drawText('SPACE: HIGH SCORES', W / 2, 176, '4', 1, 'center');
+}
+function drawEnding() {
+  drawRain();
+  const t = G.endT;
+  drawText('ALL PROCEDURES', W / 2, 20, GRAD, 2, 'center', '1');
+  drawText('PASSED!', W / 2, 34, GRAD, 3, 'center', '1');
+  if (t > 1) drawText('QA HAS SIGNED OFF. THE RELEASE IS GO.', W / 2, 62, 'e', 1, 'center');
+  if (t > 2) drawText('SCORE ' + G.score, W / 2, 76, '5', 2, 'center', '1');
+  if (t > 2.6 && G.endBonus) drawText('TESTER BONUS +' + G.endBonus, W / 2, 94, 'c', 1, 'center');
+  if (t > 3.2 && G.endPhase === 0) drawText('NOTHING LEFT TO TEST. FINALLY.', W / 2, 110, '4', 1, 'center');
+  if (G.endPhase >= 1) {
+    const d = G.endDoc, img = LEGEND[2][0].img;
+    ctx.drawImage(blink(t, 3) ? LEGEND[2][0].img2 : img, W / 2 - 14, Math.round(d.y));
+    if (G.endPhase === 1) drawText('...WAIT.', W / 2, 128, '4', 1, 'center');
+  }
+  if (G.endPhase >= 2) {
+    drawBox(184);
+    if (t > 7.2) drawText('TP-' + pad3(G.serial + 1) + ': RE-TEST EVERYTHING.', W / 2, 128, 'a', 1, 'center', '1');
+    if (t > 8) drawText('THE PROCEDURES ARE INFINITE.', W / 2, 140, '5', 1, 'center');
+    if (t > 8.6) drawSubmit(158);
+    if (t > 9 && blink(t)) drawText('SPACE: CONTINUE', W / 2, 212, 'b', 1, 'center', '1');
+  }
+}
+function drawEntry() {
+  drawText('NEW ENTRY!', W / 2, 36, GRAD, 3, 'center', '1');
+  drawText('RANK ' + rankFor(G.score) + '  -  ' + G.score + ' POINTS', W / 2, 70, '5', 1, 'center');
+  drawText('YOUR NAME:', W / 2, 94, '4', 1, 'center');
+  const bw = NAME_MAX * 8 + 12, bx = Math.round(W / 2 - bw / 2), by = 106;
+  ctx.fillStyle = C('1'); ctx.fillRect(bx, by, bw, 24);
+  ctx.fillStyle = C('b');
+  ctx.fillRect(bx, by, bw, 1); ctx.fillRect(bx, by + 23, bw, 1); ctx.fillRect(bx, by, 1, 24); ctx.fillRect(bx + bw - 1, by, 1, 24);
+  drawText(G.name, bx + 7, by + 6, 'e', 2);
+  if (G.name.length < NAME_MAX && Math.floor(G.overT * 3) % 2 === 0) { ctx.fillStyle = C('5'); ctx.fillRect(bx + 7 + G.name.length * 8, by + 17, 6, 2); }
+  drawText('TYPE LETTERS, BACKSPACE: DELETE', W / 2, 146, '3', 1, 'center');
+  drawText('ENTER: SAVE', W / 2, 158, 'b', 1, 'center', '1');
+}
+function drawScores() {
+  if (G.fromTitle) drawRain();
+  drawText('HIGH SCORES', W / 2, 14, GRAD, 3, 'center', '1');
+  const y0 = 44;
+  drawText('NO.', 62, y0, '3', 1, 'right');
+  drawText('NAME', 72, y0, '3');
+  drawText('SCORE', 206, y0, '3', 1, 'right');
+  drawText('LEVEL', 258, y0, '3', 1, 'right');
+  ctx.fillStyle = C('2'); ctx.fillRect(46, y0 + 7, 228, 1);
+  for (let i = 0; i < SB_SIZE; i++) {
+    const y = y0 + 12 + i * 12, e = scoreboard[i];
+    const hi = i === G.rank && (hub || !G.fromTitle);
+    if (hi && Math.floor(G.overT * 4) % 2 === 1) continue; // neuer Eintrag blinkt
+    const col = hi ? 'b' : i === 0 ? 'e' : i < 3 ? '5' : '4';
+    drawText((i + 1) + '.', 62, y, col, 1, 'right');
+    if (!e) { drawText('--------', 72, y, '2'); continue; }
+    drawText(e.name, 72, y, col);
+    drawText(String(e.score), 206, y, col, 1, 'right');
+    drawText(e.won ? 'ALL' : String(e.level), 258, y, e.won ? 'c' : col, 1, 'right');
+  }
+  if (hub) {
+    const meOutside = hubMe && hubMe.rank > SB_SIZE;
+    drawText(meOutside ? 'YOU: RANK ' + hubMe.rank + ' - ' + hubMe.score + ' POINTS' : hubPlayers + ' PLAYERS - LIVE', W / 2, 180, meOutside ? 'b' : '3', 1, 'center');
+  }
+  if (Math.floor(G.overT * 2) % 2 === 0) drawText('SPACE: BACK TO TITLE', W / 2, 192, '4', 1, 'center');
+}
+function render() {
+  const t = performance.now() / 1000;
+  ctx.fillStyle = C('0'); ctx.fillRect(0, 0, W, H);
+  if (state === STATE.PLAY) {
+    const sh = Math.round(G.shake);
+    const ox = sh ? randInt(-sh, sh) : 0, oy = sh ? randInt(-sh, sh) : 0;
+    ctx.save(); ctx.translate(ox, oy);
+    ctx.drawImage(BG, 0, 0);
+    drawDocs(t); drawDebris(); drawPowerups(); drawShots(); drawParticles();
+    drawBox();
+    drawPaddle(); drawBalls(); drawFloaters();
+    ctx.restore();
+    drawHUD();
+    if (G.flash > 0) { ctx.globalAlpha = Math.min(1, G.flash / 0.15) * 0.7; ctx.fillStyle = C('5'); ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; }
+    if (paused) drawPause();
+  } else {
+    if (state === STATE.TITLE) drawTitle();
+    else if (state === STATE.INTRO) drawIntro();
+    else if (state === STATE.GAMEOVER) { drawParticles(); drawGameOver(); }
+    else if (state === STATE.ENTRY) drawEntry();
+    else if (state === STATE.ENDING) {
+      drawEnding();
+      if (G.flash > 0) { ctx.globalAlpha = Math.min(1, G.flash / 0.15) * 0.7; ctx.fillStyle = C('5'); ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; }
+    }
+    else drawScores();
+    if (state !== STATE.TITLE && Sound.muted) drawText('SOUND OFF', W - 4, H - 9, '3', 1, 'right');
+  }
+  canvas.style.cursor = state === STATE.PLAY && !paused ? 'none' : 'default';
+}
+
+/* =====================================================================
+   12. GAME-LOOP (requestAnimationFrame + Akkumulator)
+   ===================================================================== */
+let last = performance.now(), acc = 0;
+function frame(t) {
+  const dt = Math.min(0.1, (t - last) / 1000);
+  last = t;
+  handleFrameInput();
+  if (!(state === STATE.PLAY && paused)) {
+    acc += dt;
+    while (acc >= CFG.STEP) { update(CFG.STEP); acc -= CFG.STEP; }
+  }
+  render();
+  requestAnimationFrame(frame);
+}
+buildSprites();
+buildBackground();
+buildLegend();
+G.paddle = newPaddle();
+makeRain();
+resize();
+requestAnimationFrame(t => { last = t; frame(t); });
+</script>
+</body>
+</html>
