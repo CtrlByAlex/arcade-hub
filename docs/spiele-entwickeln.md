@@ -122,7 +122,7 @@ gespeichert, wie sie eingegeben wurden („Sandra“ und „sandra“ sind zwei 
 
 Mit `"leaderboard": false` in der `game.json` erscheint das Spiel auf der Landing Page, hat aber
 keine gemeinsame Bestenliste. Gedacht für fertige HTML-Spiele mit eigener lokaler Bestenliste,
-die unverändert übernommen werden sollen. Vorlage: [`games/platzhalter/`](../games/platzhalter/).
+die unverändert übernommen werden sollen. Vorlage: [`games/fly-the-mission/`](../games/fly-the-mission/).
 
 ```json
 {

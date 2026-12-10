@@ -42,7 +42,7 @@ unter Windows – auch komplett **offline**, ohne npm-Pakete und ohne externe Di
 | **Ping!** | Reaktionstest: so schnell wie möglich reagieren, wenn die Server-Lampe grün wird. Kleinstes Beispiel für eigene Spiele. | Durchschnitt aus 5 Runden in ms, Grenzwert-Prüfung. |
 | **Impossible Mission** | Retro-Weltraum-Shooter mit Tornado oder Eurofighter, Asteroiden, Feindjägern und Power-ups. | Eine Bestenliste pro Jet, Grenzwert-Prüfung. |
 | **ITP – The Game** | Breakout-Variante aus derselben Reihe fürs Projektteam: mit der Papierkugel die „Infinite Test Procedures“ eine nach der anderen erledigen – Einzelseiten, geheftete Dokumente, Ordner und Prozeduren, die sich immer weiter vermehren. Kaum ist eine ITP erledigt, wartet schon die nächste: Sie heißen nicht umsonst *infinite*. | Eine Bestenliste, höchste Punktzahl gewinnt, erreichtes Level als Zusatzspalte. Grenzwert-Prüfung. |
-| **Coming soon** (`games/platzhalter/`) | Platzhalter für ein weiteres Spiel: einfach die eigene HTML-Datei als `index.html` hineinkopieren. | Keine globale Bestenliste, das Spiel führt nur seine lokale. |
+| **Fly the Mission** (Platzhalter) | Mission im Kampfjet: in der Luft am Tanker betanken, Ziele hinter den feindlichen Linien bombardieren und gegnerische Jets mit Ausweichmanövern, Flares und Chaff abschütteln. Noch ein Platzhalter: die Spiel-HTML wird später als `games/fly-the-mission/index.html` eingesetzt. | Keine globale Bestenliste, das Spiel führt nur seine lokale. |
 
 ## Installation mit Docker
 
@@ -239,14 +239,14 @@ aufrufen, Server neu starten. Bei Docker ist `games/` eingebunden, ein Neubau is
 
 Ausführlich mit allen Optionen: **[docs/spiele-entwickeln.md](docs/spiele-entwickeln.md)**
 
-### Spiel ohne globale Bestenliste (Platzhalter)
+### Spiel ohne globale Bestenliste (Platzhalter „Fly the Mission“)
 
 Für fertige HTML-Spiele, die ihre eigene lokale Bestenliste mitbringen, gibt es den Ordner
-`games/platzhalter/`:
+`games/fly-the-mission/`:
 
-1. Die HTML-Datei des Spiels als `games/platzhalter/index.html` hineinkopieren (die vorhandene
+1. Die HTML-Datei des Spiels als `games/fly-the-mission/index.html` hineinkopieren (die vorhandene
    Platzhalter-Datei überschreiben). Am Spiel muss nichts geändert werden.
-2. In `games/platzhalter/game.json` Titel, Beschreibung und Icon anpassen.
+2. In `games/fly-the-mission/game.json` bei Bedarf Titel, Beschreibung und Icon anpassen.
    `"leaderboard": false` bleibt stehen.
 3. Server neu starten.
 
@@ -288,7 +288,7 @@ game-hub/
 │   ├── ping/                  index.html, game.json (Vorlage)
 │   ├── impossible-mission/    index.html, game.json
 │   ├── itp/                   index.html, game.json
-│   └── platzhalter/           Platzhalter für ein Spiel mit nur lokaler Bestenliste
+│   └── fly-the-mission/       Platzhalter, nur lokale Bestenliste
 ├── scripts/
 │   ├── start-windows.cmd      Start unter Windows ohne Docker
 │   └── build-offline-bundle.* erzeugt das Offline-Paket
