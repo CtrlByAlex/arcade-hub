@@ -39,10 +39,10 @@ const CFG = {
   START_LEVEL: 1,                   // zum Testen einzelner Level (1–10)
 
   // Spielfeld (Innenkanten der Wände)
-  FIELD_L: 8, FIELD_R: 312, FIELD_T: 22,
-  // Dokument-Raster: 10 Spalten × 9 Zeilen, Zelle 30×17, Dokument 28×15
-  GRID_X: 10, GRID_Y: 32, GRID_COLS: 10, GRID_ROWS: 9,
-  CELL_W: 30, CELL_H: 17, DOC_W: 28, DOC_H: 15,
+  FIELD_L: 4, FIELD_R: 316, FIELD_T: 22,
+  // Dokument-Raster: 10 Spalten × 9 Zeilen, Zelle 31×17, Dokument 30×15
+  GRID_X: 5, GRID_Y: 32, GRID_COLS: 10, GRID_ROWS: 9,
+  CELL_W: 31, CELL_H: 17, DOC_W: 30, DOC_H: 15,
 
   // Spielerfigur (Tester mit Ablagekorb)
   PADDLE_Y: 212,                    // Oberkante des Korbs
@@ -84,9 +84,9 @@ const CFG = {
   PROLIF_COUNT_WEIGHTS: [55, 30, 15], // Gewichte für 1, 2 oder 3 neue Dokumente
 
   // "A wild ITP appears!" (Anti-Trödel)
-  IDLE_TIME: 15,                    // s ohne Treffer in Level 1 ...
-  IDLE_TIME_PER_LEVEL: 0.9,         // ... minus pro Level
-  IDLE_TIME_MIN: 7,
+  IDLE_TIME: 10,                    // s ohne Treffer in Level 1 ...
+  IDLE_TIME_PER_LEVEL: 0.6,         // ... minus pro Level
+  IDLE_TIME_MIN: 5,
   IDLE_SPAWN_MIN: 2, IDLE_SPAWN_MAX: 4,
   IDLE_WARN: 0.6,                   // ab diesem Anteil zeigt das HUD die Warnung
 
@@ -440,7 +440,7 @@ function buildSprites() {
 }
 
 /* ---------- Dokument-Grafik (wird pro Dokument und Schadensstufe neu gemalt) ---------- */
-const PAGE_W = 26, PAGE_H = 13;
+const PAGE_W = 28, PAGE_H = 13;
 function px(c, x, y, ch) { c.fillStyle = C(ch); c.fillRect(x, y, 1, 1); }
 function hline(c, x, y, w, ch) { c.fillStyle = C(ch); c.fillRect(x, y, w, 1); }
 // Eine Seite mit Rand und optionalem Eselsohr oben rechts
@@ -458,8 +458,8 @@ function paintPage(c, ox, oy, paper, edge, fold) {
 // angedeutete Textzeilen mit "Wortlücken"
 function paintLines(c, ox, oy, x0, seed, col) {
   const len1 = 9 + (seed % 9), len2 = 6 + ((seed >> 3) % 13);
-  for (let i = 0; i < len1 && x0 + i < 21; i++) if ((i + seed) % 6 !== 5) px(c, ox + x0 + i, oy + 2, col);
-  for (let i = 0; i < len2 && x0 + i < 24; i++) if ((i + (seed >> 2)) % 5 !== 4) px(c, ox + x0 + i, oy + 4, col);
+  for (let i = 0; i < len1 && x0 + i < 23; i++) if ((i + seed) % 6 !== 5) px(c, ox + x0 + i, oy + 2, col);
+  for (let i = 0; i < len2 && x0 + i < 26; i++) if ((i + (seed >> 2)) % 5 !== 4) px(c, ox + x0 + i, oy + 4, col);
 }
 // Risse: gezackte Linien von oben nach unten
 function paintCracks(c, ox, oy, n, seed) {
@@ -469,6 +469,17 @@ function paintCracks(c, ox, oy, n, seed) {
       px(c, ox + x, oy + y, '2');
       if (((seed + y * 7 + k) % 3) === 0) x += (y & 1) ? 1 : -1;
     }
+  }
+}
+// Kennung in Schmalschrift: "I" 1 px, "-" 2 px breit -> "ITP-001" passt in 24 px
+function drawId(c, id, x, y, col) {
+  c.fillStyle = C(col);
+  for (const ch of String(id)) {
+    if (ch === 'I') { c.fillRect(x, y, 1, 5); x += 2; continue; }
+    if (ch === '-') { c.fillRect(x, y + 2, 2, 1); x += 3; continue; }
+    const g = FONT[ch] || FONT['?'];
+    for (let r = 0; r < 5; r++) for (let k = 0; k < 3; k++) if (g[r * 3 + k] === '1') c.fillRect(x + k, y + r, 1, 1);
+    x += 4;
   }
 }
 function hashStr(s) { let h = 7; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) & 0xffff; return h; }
@@ -487,22 +498,22 @@ function paintDoc(d, frame) {
       const e = x === 0 || y === 0 || x === PAGE_W - 1 || y === PAGE_H - 1;
       px(c, x + 1, y + 1, e ? '1' : y === 1 ? '4' : ((x + y) % 7 === 0 ? '4' : '3'));
     }
-    for (const [x, y] of [[2, 2], [23, 2], [2, 10], [23, 10]]) px(c, x + 1, y + 1, '5');
-    drawTextOn(c, 'NORM', 14, 5, '5', 1, 'center', '1');
+    for (const [x, y] of [[2, 2], [25, 2], [2, 10], [25, 10]]) px(c, x + 1, y + 1, '5');
+    drawTextOn(c, 'NORM', 15, 5, '5', 1, 'center', '1');
     return cv;
   }
   if (d.type === 'O') {                           // Ordner
     const cover = dmg >= 2 ? '8' : '7', edge = '6';
-    if (d.hp >= 3) hline(c, 3, 13, 22, '5');      // herausschauende Seiten ...
-    if (d.hp >= 4) hline(c, 4, 14, 20, '4');      // ... fallen mit dem Schaden ab
+    if (d.hp >= 3) hline(c, 3, 13, 24, '5');      // herausschauende Seiten ...
+    if (d.hp >= 4) hline(c, 4, 14, 22, '4');      // ... fallen mit dem Schaden ab
     for (let y = 0; y < PAGE_H; y++) for (let x = 0; x < PAGE_W; x++) {
       const e = x === 0 || y === 0 || x === PAGE_W - 1 || y === PAGE_H - 1;
       px(c, x, y, e ? edge : cover);
     }
-    c.fillStyle = C('5'); c.fillRect(2, 1, 22, 4);  // Rückenschild
+    c.fillStyle = C('5'); c.fillRect(2, 1, 24, 4);  // Rückenschild
     hline(c, 4, 2, 10, '3'); hline(c, 4, 3, 6 + seed % 8, '3');
-    px(c, 20, 2, '1'); px(c, 21, 2, '1'); px(c, 20, 3, '1'); px(c, 21, 3, '1'); // Griffloch
-    drawTextOn(c, d.id, 2, 6, dmg >= 3 ? 'b' : '5', 1, 'left');
+    px(c, 22, 2, '1'); px(c, 23, 2, '1'); px(c, 22, 3, '1'); px(c, 23, 3, '1'); // Griffloch
+    drawId(c, d.id, 2, 6, dmg >= 3 ? 'b' : '5');
     if (dmg) paintCracks(c, 0, 0, dmg, seed);
     return cv;
   }
@@ -515,7 +526,7 @@ function paintDoc(d, frame) {
   paintPage(c, 0, 0, paper, edge, true);
   const lineCol = dmg >= 2 ? '7' : '3';
   if (W_) {                                        // Warnstempel (Dreieck mit !)
-    const tri = ["...9...", "..9b9..", "..9b9..", ".99999.", "9999b99"];
+    const tri = ["...9...", "..9b9..", ".99999.", "999b999"];
     const tc = frame ? 'a' : '9';
     tri.forEach((r, y) => { for (let x = 0; x < 7; x++) if (r[x] !== '.') px(c, 2 + x, y + 1, r[x] === '9' ? tc : 'b'); });
     paintLines(c, 0, 0, 11, seed, lineCol);
@@ -523,8 +534,8 @@ function paintDoc(d, frame) {
   if (d.type === 'D' || d.type === 'T') {          // Heftklammer(n)
     hline(c, 2, 1, 3, '2'); if (d.type === 'T') hline(c, 6, 1, 3, '2');
   }
-  const idCol = W_ ? '9' : d.type === 'D' ? 'd' : d.type === 'T' ? 'f' : '2';
-  drawTextOn(c, d.id, 2, 6, idCol, 1, 'left');
+  const idCol = W_ ? '2' : d.type === 'D' ? 'd' : d.type === 'T' ? 'f' : '2';
+  drawId(c, d.id, 2, 6, idCol);
   if (dmg) paintCracks(c, 0, 0, dmg, seed);
   return cv;
 }
@@ -750,7 +761,7 @@ function trayTargetW() {
 }
 
 /* ---------- Dokumente ---------- */
-function nextId() { G.serial++; return 'TP-' + pad3(G.serial); }
+function nextId() { G.serial++; return 'ITP-' + pad3(G.serial); }
 function cellX(col) { return CFG.GRID_X + col * CFG.CELL_W + 1; }
 function cellY(row) { return CFG.GRID_Y + row * CFG.CELL_H + 1; }
 function makeDoc(type, col, row, pop) {
@@ -785,7 +796,7 @@ function spawnDocs(n) {
   for (const [col, row] of cells) {
     const d = makeDoc(weightedPick(weights), col, row, true);
     G.docs.push(d);
-    explosion(d.x + 14, d.y + 7, 10, ['5', 'b', 'e'], 40, 0.35);
+    explosion(d.x + CFG.DOC_W / 2, d.y + 7, 10, ['5', 'b', 'e'], 40, 0.35);
   }
   G.spawned += cells.length;
   if (cells.length) Sound.pop();
@@ -797,7 +808,7 @@ function hitDoc(d) {
   d.hitT = 0.1;
   if (d.type === 'X') {                      // Normdokument: Klong!
     Sound.clang();
-    explosion(d.x + 14, d.y + 7, 4, ['5', '4'], 30, 0.2);
+    explosion(d.x + CFG.DOC_W / 2, d.y + 7, 4, ['5', '4'], 30, 0.2);
     return;
   }
   G.idleT = 0;
@@ -807,21 +818,21 @@ function hitDoc(d) {
   renderDoc(d);
   Sound.paper();
   // eine Seite fällt ab
-  G.debris.push({ img: SPR.sheet, sx: 0, sw: 5, x: d.x + rand(4, 20), y: d.y + 10, vx: rand(-25, 25), vy: rand(-30, 0), g: 60, sway: rand(0, TAU), life: 1.4, max: 1.4 });
-  explosion(d.x + 14, d.y + 7, 4, ['5', '4'], 25, 0.25);
+  G.debris.push({ img: SPR.sheet, sx: 0, sw: 5, x: d.x + rand(4, 22), y: d.y + 10, vx: rand(-25, 25), vy: rand(-30, 0), g: 60, sway: rand(0, TAU), life: 1.4, max: 1.4 });
+  explosion(d.x + CFG.DOC_W / 2, d.y + 7, 4, ['5', '4'], 25, 0.25);
 }
 function destroyDoc(d, shredded) {
   if (d.dead) return;
   d.dead = true;
   G.idleT = 0;
   addScore(CFG.DOCS[d.type].score);
-  const cx = d.x + 14, cy = d.y + 7;
+  const cx = d.x + CFG.DOC_W / 2, cy = d.y + 7;
   if (shredded) {                             // Schredder: senkrechte Streifen
-    for (let i = 0; i < 4; i++) G.debris.push({ img: d.img, sx: i * 7, sw: 7, x: d.x + i * 7, y: d.y, vx: rand(-6, 6), vy: rand(10, 40), g: 260, life: 0.6, max: 0.6 });
+    for (let i = 0; i < 5; i++) G.debris.push({ img: d.img, sx: i * 6, sw: 6, x: d.x + i * 6, y: d.y, vx: rand(-6, 6), vy: rand(10, 40), g: 260, life: 0.6, max: 0.6 });
     Sound.shred();
   } else {                                    // zerreißen: zwei Hälften fliegen auseinander
-    G.debris.push({ img: d.img, sx: 0, sw: 14, x: d.x, y: d.y, vx: rand(-45, -20), vy: rand(-50, -15), g: 300, life: 0.55, max: 0.55 });
-    G.debris.push({ img: d.img, sx: 14, sw: 14, x: d.x + 14, y: d.y, vx: rand(20, 45), vy: rand(-50, -15), g: 300, life: 0.55, max: 0.55 });
+    G.debris.push({ img: d.img, sx: 0, sw: 15, x: d.x, y: d.y, vx: rand(-45, -20), vy: rand(-50, -15), g: 300, life: 0.55, max: 0.55 });
+    G.debris.push({ img: d.img, sx: 15, sw: 15, x: d.x + 15, y: d.y, vx: rand(20, 45), vy: rand(-50, -15), g: 300, life: 0.55, max: 0.55 });
     Sound.tear();
   }
   for (let i = 0; i < 12; i++) addParticle(cx + rand(-10, 10), cy + rand(-5, 5), rand(-60, 60), rand(-70, 10), rand(0.4, 0.9), d.type === 'W' ? ['5', '9', 'a'] : ['5', '4', '3'], 1, 180);
@@ -1080,14 +1091,14 @@ function makeRain() {
   G.rain = [];
   const types = ['S', 'S', 'S', 'D', 'T', 'W', 'O'];
   for (let i = 0; i < 9; i++) {
-    const d = { type: types[randInt(0, types.length - 1)], id: 'TP-' + pad3(randInt(1, 999)), hp: 1, max: 1 };
+    const d = { type: types[randInt(0, types.length - 1)], id: 'ITP-' + pad3(randInt(1, 999)), hp: 1, max: 1 };
     d.hp = d.max = CFG.DOCS[d.type].hp;
     renderDoc(d);
-    G.rain.push({ img: d.img, x: rand(0, W - 28), y: rand(-20, H), vy: rand(7, 16) });
+    G.rain.push({ img: d.img, x: rand(0, W - 30), y: rand(-20, H), vy: rand(7, 16) });
   }
 }
 function updateRain(dt) {
-  for (const r of G.rain) { r.y += r.vy * dt; if (r.y > H) { r.y = -16; r.x = rand(0, W - 28); } }
+  for (const r of G.rain) { r.y += r.vy * dt; if (r.y > H) { r.y = -16; r.x = rand(0, W - 30); } }
 }
 
 /* =====================================================================
@@ -1434,9 +1445,9 @@ function drawHUD() {
   const ratio = G.idleT / idleLimit();
   if (state === STATE.PLAY && !G.dying && G.clearT <= 0 && spawnCap() > G.spawned && ratio > CFG.IDLE_WARN) {
     const hot = ratio > 0.85;
-    if (!hot || blink(G.idleT, 4)) drawText('ITP', 66, 11, hot ? '9' : 'a');
-    ctx.fillStyle = C('1'); ctx.fillRect(80, 13, 20, 2);
-    ctx.fillStyle = C(hot ? '9' : 'a'); ctx.fillRect(80, 13, Math.ceil(20 * Math.min(1, ratio)), 2);
+    if (!hot || blink(G.idleT, 4)) drawText('TOO SLOW', 58, 11, hot ? '9' : 'a');
+    ctx.fillStyle = C('1'); ctx.fillRect(92, 13, 18, 2);
+    ctx.fillStyle = C(hot ? '9' : 'a'); ctx.fillRect(92, 13, Math.ceil(18 * Math.min(1, ratio)), 2);
   }
   // aktive Power-Ups mit Restzeit (von rechts)
   let x = W - 4;
@@ -1475,9 +1486,9 @@ let LEGEND = null;
 function buildLegend() {
   const mk = (type, id, hp) => { const d = { type, id, hp: hp || CFG.DOCS[type].hp, max: CFG.DOCS[type].hp }; renderDoc(d); return d; };
   LEGEND = [
-    [mk('S', 'TP-001'), 'PAGE', '1 HIT', '4'],
-    [mk('T', 'TP-042'), 'STAPLED', '2-4 HITS', '4'],
-    [mk('W', 'TP-666'), 'SPREADING', 'MULTIPLIES!', '9'],
+    [mk('S', 'ITP-001'), 'SIMPLE', '1 HIT', '4'],
+    [mk('T', 'ITP-042'), 'COMPLEX', '2-4 HITS', '4'],
+    [mk('W', 'ITP-666'), 'INSANE', 'MULTIPLIES!', '9'],
     [mk('X', 'NORM'), 'STANDARD', 'UNBREAKABLE', '3']
   ];
 }
@@ -1493,7 +1504,7 @@ function drawTitle() {
   if (page === 0) {                                 // Dokument-Legende
     LEGEND.forEach(([d, a, b, col], i) => {
       const cx = 46 + i * 76;
-      ctx.drawImage(d.type === 'W' && blink(titleT, 3) ? d.img2 : d.img, cx - 14, 82);
+      ctx.drawImage(d.type === 'W' && blink(titleT, 3) ? d.img2 : d.img, cx - 15, 82);
       drawText(a, cx, 102, '5', 1, 'center');
       drawText(b, cx, 110, col, 1, 'center');
     });
@@ -1546,12 +1557,12 @@ function drawEnding() {
   if (t > 3.2 && G.endPhase === 0) drawText('NOTHING LEFT TO TEST. FINALLY.', W / 2, 110, '4', 1, 'center');
   if (G.endPhase >= 1) {
     const d = G.endDoc, img = LEGEND[2][0].img;
-    ctx.drawImage(blink(t, 3) ? LEGEND[2][0].img2 : img, W / 2 - 14, Math.round(d.y));
+    ctx.drawImage(blink(t, 3) ? LEGEND[2][0].img2 : img, W / 2 - 15, Math.round(d.y));
     if (G.endPhase === 1) drawText('...WAIT.', W / 2, 128, '4', 1, 'center');
   }
   if (G.endPhase >= 2) {
     drawBox(184);
-    if (t > 7.2) drawText('TP-' + pad3(G.serial + 1) + ': RE-TEST EVERYTHING.', W / 2, 128, 'a', 1, 'center', '1');
+    if (t > 7.2) drawText('ITP-' + pad3(G.serial + 1) + ': RE-TEST EVERYTHING.', W / 2, 128, 'a', 1, 'center', '1');
     if (t > 8) drawText('THE PROCEDURES ARE INFINITE.', W / 2, 140, '5', 1, 'center');
     if (t > 8.6) drawSubmit(158);
     if (t > 9 && blink(t)) drawText('SPACE: CONTINUE', W / 2, 212, 'b', 1, 'center', '1');
